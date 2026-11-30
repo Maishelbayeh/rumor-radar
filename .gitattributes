@@ -1,0 +1,4 @@
+# Keep LF line endings (shell scripts break with CRLF inside Linux containers)
+* text=auto eol=lf
+*.pdf binary
+*.png binary
