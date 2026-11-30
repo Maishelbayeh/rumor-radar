@@ -35,6 +35,7 @@ Docker, Java 17, sbt 1.9, Spark 3.4.1 (Scala 2.12), Python 3.10+.
 On Windows, `HADOOP_HOME` must point to a folder with `bin/winutils.exe` and `bin/hadoop.dll`.
 
 ## Run steps
+All commands run from the repo root.
 ```bash
 # 1. Data (full datasets -> data/raw/, a sample is already in data/samples/)
 bash data/download_data.sh
@@ -44,7 +45,13 @@ docker compose up -d
 docker logs rr-kafka-init          # shows: posts PartitionCount: 6
 
 # 3. Spark smoke test (reads the AraFacts sample with Spark SQL)
-cd spark
-sbt "runMain rumorradar.DataCheck"
+(cd spark && sbt "runMain rumorradar.DataCheck")
+
+# 4. Replayer: ArCOV19 tweets -> Kafka `posts` (key = author_id)
+python -m venv .venv
+.venv/Scripts/pip install -r producer/requirements.txt      # Linux/macOS: .venv/bin/pip
+.venv/Scripts/python producer/replayer.py --rate 100
+#    while it runs, type:  rate 1000  |  burst 300  |  stats  |  quit
+#    (or append the same commands to producer/control.txt — this is what the dashboard does)
 ```
-_More steps (producer, streaming queries, dashboard) are added as each component is built._
+_More steps (streaming queries, dashboard) are added as each component is built._
