@@ -1,0 +1,9 @@
+# AI usage log
+
+AI assistance (Claude, via Claude Code) is used in this project and is acknowledged in the paper.
+Every generated piece was read, run and explained by me before committing.
+
+| Date | What the AI helped with | What I did / checked |
+|---|---|---|
+| 2026-11-24 | Checking that ArCOV19-Rumors tweet text is available; data README, download script, sample | Ran the script, opened the files, confirmed the columns |
+| 2026-11-30 | Repo skeleton (.gitignore, README), docker-compose for Kafka + MongoDB, sbt project setup | Started the containers, listed topics, compiled the sbt project |
