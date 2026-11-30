@@ -30,5 +30,21 @@ Python replayer ──► Kafka `posts` (6 partitions, key = author_id)
 | `paper/` | LaTeX demo paper (ACM sigconf) |
 | `docs/` | course brief, proposal, AI-usage log |
 
+## Requirements
+Docker, Java 17, sbt 1.9, Spark 3.4.1 (Scala 2.12), Python 3.10+.
+On Windows, `HADOOP_HOME` must point to a folder with `bin/winutils.exe` and `bin/hadoop.dll`.
+
 ## Run steps
-_Work in progress — filled in as each component is added._
+```bash
+# 1. Data (full datasets -> data/raw/, a sample is already in data/samples/)
+bash data/download_data.sh
+
+# 2. Kafka + MongoDB (creates topics `posts` (6 partitions) and `alerts`, and the MongoDB indexes)
+docker compose up -d
+docker logs rr-kafka-init          # shows: posts PartitionCount: 6
+
+# 3. Spark smoke test (reads the AraFacts sample with Spark SQL)
+cd spark
+sbt "runMain rumorradar.DataCheck"
+```
+_More steps (producer, streaming queries, dashboard) are added as each component is built._
