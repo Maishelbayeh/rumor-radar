@@ -8,12 +8,14 @@ Each message on topic `posts` (key = author_id) looks like:
 
 Runtime control (same commands from the terminal or from producer/control.txt, which the dashboard appends to):
   rate 500            change posts per second (50..2000 in the experiments)
+  interval 2          send in ticks: every 2 s one batch of rate*2 posts (0 = continuous, one by one)
   burst [N] [CLAIM]   inject N reworded copies of a debunked AraFacts claim from N distinct accounts
   share 0.3           probability that a message is a share of a recent post
   late 0.1            fraction of posts whose event_time is 1-4 min in the past (tests the watermark)
   stats | quit
 
-Run:  python producer/replayer.py --rate 100
+Run:  python producer/replayer.py --rate 100                 (continuous: one post every 10 ms)
+      python producer/replayer.py --rate 100 --interval 2    (server-like ticks: 200 posts every 2 s)
 """
 import argparse
 import csv
@@ -104,6 +106,7 @@ class Replayer:
         self.rate = args.rate
         self.share_prob = args.share_prob
         self.late_frac = args.late_frac
+        self.interval = args.interval        # 0 = continuous; N > 0 = send one batch every N seconds
         self.running = True
         self.lock = threading.Lock()
 
@@ -206,6 +209,8 @@ class Replayer:
                 elif cmd == "burst":
                     n = int(rest[0]) if rest else 300
                     self.schedule_burst(n, rest[1] if len(rest) > 1 else None)
+                elif cmd == "interval":
+                    self.interval = max(0.0, float(rest[0])); print(f"interval -> {self.interval}s")
                 elif cmd == "share":
                     self.share_prob = float(rest[0]); print(f"share probability -> {self.share_prob}")
                 elif cmd == "late":
@@ -246,17 +251,23 @@ class Replayer:
         start = time.time()
         window_start, window_sent = start, 0      # sent = rate * elapsed (re-based when the rate changes)
         last_rate, last_report, last_delivered = self.rate, start, 0
-        print(f"sending to '{self.topic}' at {self.rate} posts/s  (type 'rate N', 'burst', 'stats', 'quit')")
+        mode = f"one batch every {self.interval}s" if self.interval > 0 else "continuous"
+        print(f"sending to '{self.topic}' at {self.rate} posts/s, {mode}  (type 'rate N', 'interval N', 'burst', 'stats', 'quit')")
 
         while self.running and (duration is None or time.time() - start < duration):
             now = time.time()
             with self.lock:
                 if self.rate != last_rate:                   # rate changed -> restart the schedule
                     window_start, window_sent, last_rate = now, 0, self.rate
-                due = int((now - window_start) * self.rate) - window_sent
+                elapsed = now - window_start
+                if self.interval > 0:                        # tick mode: only count whole intervals
+                    elapsed = (elapsed // self.interval) * self.interval
+                due = int(elapsed * self.rate) - window_sent
                 for _ in range(max(0, due)):
                     self.send(self.make_message(now))
                 window_sent += max(0, due)
+                if self.interval > 0 and due > 0:
+                    print(f"[server {time.strftime('%H:%M:%S')}] tick: sent {due} posts")
                 while self.burst_queue and self.burst_queue[0][0] <= now:
                     _, msg = self.burst_queue.popleft()
                     msg["event_time"] = iso_utc(now)
@@ -281,6 +292,7 @@ def main():
     ap.add_argument("--bootstrap", default="localhost:9092")
     ap.add_argument("--topic", default="posts")
     ap.add_argument("--rate", type=int, default=100, help="posts per second")
+    ap.add_argument("--interval", type=float, default=0, help="0 = continuous; N = send one batch every N seconds")
     ap.add_argument("--accounts", type=int, default=5000, help="number of simulated accounts")
     ap.add_argument("--share-prob", type=float, default=0.2)
     ap.add_argument("--late-frac", type=float, default=0.05)
