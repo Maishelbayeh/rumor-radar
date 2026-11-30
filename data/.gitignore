@@ -1,0 +1,4 @@
+# Full datasets are downloaded via download_data.sh — do not commit them.
+raw/
+*.csv
+!samples/**/*.csv

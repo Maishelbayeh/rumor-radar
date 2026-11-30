@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Scala / sbt
+spark/target/
+spark/project/target/
+spark/project/project/
+target/
+.bsp/
+.metals/
+.bloop/
+metals.sbt
+
+# Spark local output
+spark-warehouse/
+checkpoints/
+models/
+metastore_db/
+derby.log
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# LaTeX build files
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.bbl
+paper/*.blg
+paper/*.synctex.gz

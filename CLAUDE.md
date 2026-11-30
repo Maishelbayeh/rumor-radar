@@ -1,0 +1,105 @@
+# Rumor Radar — Big Data Analytics (489124) course project
+
+Student: Mai Shelbayeh (12457383). Instructor: Dr. Hamed Abdelhaq, An-Najah National University.
+Individual project, 20% of the final grade. Full brief: `docs/course_project_description.pdf`.
+Approved idea + one-page proposal: `docs/proposal.pdf`.
+
+## How to work with Mai
+- Explain in Palestinian Arabic, short, with a concrete example for every concept. Code, file names and commands stay in English.
+- Her chat UI renders mixed Arabic/English badly (RTL). Prefer short Arabic sentences and put English terms, commands and numbers in code blocks.
+- She must be able to explain every line during the demo (the grade drops if she can't). Before writing a component, say in 2–3 lines what it does and why; after writing it, explain how to run it and what output to expect.
+- Commit small and often with clear messages. The brief says the commit history must show the work over the semester, not one upload at the end.
+- AI assistance is allowed but must be acknowledged in the paper (keep a short log in `docs/ai_usage.md`).
+
+## The idea
+During crises, false claims keep circulating on Arabic social media, often reworded, after fact-checkers have already debunked them. The system answers: is a new post repeating a known (debunked) rumor, does it look like a new rumor, and which claims are spreading fastest right now? Users: fact-checkers and newsroom editors.
+
+The doctor asked: "does your system need to detect whether a post is a rumor? how? using only an Arabic fact-checking platform?" Our answer (in the proposal):
+1. MinHash LSH matches each post to claims already debunked by Arabic fact-checking platforms. A match = confirmed recycled rumor, linked to its debunk.
+2. Unmatched posts get a rumor probability from a logistic regression model trained offline with Spark MLlib on labeled Arabic data (text cues, account features, spread features). High score = candidate rumor for human review.
+3. Several fact-checking sources, not one.
+
+## Data
+- AraFacts: 6,222 claims from 5 Arabic fact-checking sites (Misbar, Fatabyyano, ...), CSV with veracity labels. https://gitlab.com/bigirqu/AraFacts
+- ArCOV19-Rumors: ~9.4K Arabic tweets linked to 138 verified claims, labeled true/false/other. https://gitlab.com/bigirqu/ArCOV-19/-/tree/master/ArCOV19-Rumors (the repo has a commit "Release tweets text" — VERIFY FIRST that tweet text is actually available; if not, we need a fallback text source before building anything else).
+- Replayer (Python): publishes JSON `{post_id, author_id, text, event_time}` to Kafka at 50–2,000 posts/s (rate changeable at runtime), adds share events from simulated accounts, and can inject a burst of reworded rumors.
+
+## Pipeline (as written in the proposal — keep it consistent)
+- Kafka: topic `posts`, 6 partitions, key = `author_id` (each author's posts stay in order, load spreads over many authors). Topic `alerts`.
+- Streaming Q1 (Scala): parse JSON, normalize Arabic text, Bloom filter to skip reposts, MinHash LSH match to closest known claim, LR model gives rumor probability to unmatched posts. Writes to MongoDB `posts`.
+- Streaming Q2 (Scala, stateful): per claim, window 10 min sliding 1 min, watermark 5 min (replayed posts can arrive out of order), count posts + distinct accounts (HyperLogLog / approx_count_distinct), update mode, foreachBatch → MongoDB `claim_windows`; alert when distinct accounts > threshold.
+- MongoDB (via MongoDB Spark Connector): `claims` (label, debunk link), `posts` (match embedded: claim_id, similarity, probability), `claim_windows`; index on (claim_id, window_start).
+- Batch Spark SQL: top claims, spread curves, exact-vs-approx evaluation, model precision/recall.
+- Offline Spark MLlib: train logistic regression on labeled posts.
+- Interface: Streamlit dashboard reading MongoDB. Controls: paste a reworded rumor (suggested: dashboard publishes the text to Kafka and polls MongoDB for the result, so the demo goes through the real pipeline), inject a burst, similarity-threshold slider.
+
+## Probabilistic data structures (parameters already in the proposal)
+| Structure | Use | Parameters | Compare with exact |
+|---|---|---|---|
+| MinHash LSH (Spark ML `MinHashLSH`) | closest known claim without all pairs | b = 20, r = 4 → threshold (1/20)^(1/4) ≈ 0.47 | exact Jaccard on a sample: precision, recall, memory, time |
+| HyperLogLog (`approx_count_distinct`) | distinct accounts per claim per window | 2% error: 1.04/√m = 0.02 → m ≈ 2,704 | `countDistinct`: error, memory, time |
+| Bloom filter | skip reposts | n = 1M, p = 1% → 9.6 Mbit (1.2 MB), k = 7 | exact set: FPR, memory |
+
+## Mandatory requirements checklist (from the brief — every one is graded)
+- [ ] Spark code in Scala. Spark SQL/DataFrames for cleaning, joins, aggregations, analytical queries over stored data.
+- [ ] At least one streaming query reads from Kafka and is stateful (windowed aggregation + watermark). Paper must state window, slide, watermark, output mode, sink, and why.
+- [ ] Kafka topic with > 1 partition; state the partition key and why.
+- [ ] Probabilistic DS: parameters derived from target error (show derivation); compare with exact: error, memory, running time.
+- [ ] MongoDB through the MongoDB Spark Connector; justify schema (embedded vs referenced); at least one index the interface relies on; query stored data for final insights.
+- [ ] Interface reads from MongoDB with at least one control that changes what the system does.
+- [ ] Public Git repo (GitHub/GitLab), real commit history, README with run steps (docker-compose.yml for Kafka + MongoDB, commands for producer, Spark jobs, interface), data sample or download script, scripts that reproduce the performance figures, LaTeX source under `paper/`.
+- [ ] Throughput or end-to-end latency at 2–3 input rates.
+
+## Deadlines (all 23:59)
+- Proposal feedback from the doctor: by Wed 25 Nov (Approved / Revise on Slack).
+- Progress check: Sat 12 Dec — screen recording ≤ 3 min showing records flowing from Kafka into a running Spark streaming query; link on Slack.
+- Final: Wed 23 Dec — demo paper PDF (ACM sigconf, ≤ 4 pages + 1 page refs, repo + video links on first page), public repo, demo video ≤ 5 min; links on Slack. Late submissions are not accepted.
+- Live demo: Sat 26 Dec — 5 min pitch, 10 min live demo (doctor may change inputs on the spot), 10 min questions.
+
+## Work plan (task split)
+Phase 0 — setup (now → 27 Nov)
+1. Create public GitHub repo, folder layout (below), first commit.
+2. `docker-compose.yml`: Kafka (KRaft, single broker) + MongoDB; create topics `posts` (6 partitions) and `alerts`.
+3. sbt project (Scala 2.12, Spark 3.5.x or the installed 3.4.1, Java 17) with spark-sql, spark-sql-kafka-0-10, spark-mllib, mongo-spark-connector.
+4. Download AraFacts + ArCOV19-Rumors; check tweet text exists; write `data/README.md` + a small sample.
+
+Phase 1 — data flowing (→ 5 Dec)
+5. Python replayer: read posts, publish JSON with event_time, key = author_id, rate control, burst injection, simulated share events.
+6. Streaming Q1 skeleton in Scala: read Kafka, parse JSON, normalize Arabic text, write to console, then to MongoDB `posts`.
+
+Phase 2 — progress check (→ 12 Dec)
+7. Fit MinHashLSH on AraFacts claims (batch), load it in Q1, write match (claim_id, similarity) into `posts`.
+8. Streaming Q2: window 10/1 min, watermark 5 min, approx_count_distinct accounts, foreachBatch → `claim_windows`, alerts.
+9. Record the ≤ 3-min progress video and send it on Slack by 12 Dec.
+
+Phase 3 — techniques + evaluation (13 → 18 Dec)
+10. Bloom filter for reposts in Q1.
+11. Offline MLlib logistic regression (features: text cues, account, spread) + precision/recall on held-out data; load in Q1.
+12. Evaluation scripts: LSH vs exact Jaccard, HLL vs countDistinct, Bloom FPR — error, memory, time; throughput/latency at 3 input rates. Save figures.
+13. Spark SQL batch queries (top claims, spread curves) and MongoDB index.
+
+Phase 4 — interface (18 → 21 Dec)
+14. Streamlit: paste rumor → linked debunk + similarity + probability; inject burst → alert fires; threshold slider. Take the screenshot with numbered callouts.
+
+Phase 5 — paper, video, repo (21 → 23 Dec)
+15. Demo paper (ACM sigconf) in `paper/`: abstract, intro, system overview (architecture figure), key techniques, performance highlights, 2–3 demo scenarios, related work (≥ 5 refs, ≥ 2 peer-reviewed), AI acknowledgment.
+16. Demo video ≤ 5 min following the paper scenarios. README final pass. Send all links on Slack before 23 Dec 23:59.
+
+## Suggested repo layout
+```
+rumor-radar/
+├── CLAUDE.md
+├── README.md
+├── docker-compose.yml
+├── docs/            # course brief, proposal, ai_usage.md
+├── data/            # sample + download script
+├── producer/        # Python replayer
+├── spark/           # sbt project (Scala): streaming Q1, Q2, batch jobs, model training
+├── evaluation/      # exact vs approx, throughput scripts + figures
+├── dashboard/       # Streamlit app
+└── paper/           # LaTeX (acmart sigconf)
+```
+
+## Status log (update as we go)
+- 2026-11-17: idea sent on Slack, accepted with the question above.
+- 2026-11-23: one-page proposal written (late; due 21 Nov). Waiting for Approved/Revise.
