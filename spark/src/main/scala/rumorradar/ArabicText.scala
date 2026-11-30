@@ -1,0 +1,30 @@
+package rumorradar
+
+import org.apache.spark.sql.Column
+import org.apache.spark.sql.functions._
+
+/** Arabic text normalization, written with built-in Spark functions (no UDF -> Spark can optimize it).
+  * The SAME function is applied to incoming posts (Q1) and to the AraFacts claims (LSH model),
+  * so that "أعلنت الصحة" and "اعلنت الصحه" end up as the same words.
+  *
+  * Example:  "عاجل: أعلنت وزارة الصحّة… https://t.co/x @user #كورونا"
+  *       ->  "عاجل اعلنت وزاره الصحه كورونا"
+  */
+object ArabicText {
+
+  def normalize(c: Column): Column = {
+    var t = lower(c)                                                     // Latin letters (PUBG -> pubg)
+    t = regexp_replace(t, "https?://\\S+|www\\.\\S+", " ")               // links
+    t = regexp_replace(t, "@\\w+", " ")                                  // @mentions
+    t = regexp_replace(t, "[\\u064B-\\u0652\\u0670]", "")                // tashkeel (harakat): الصّحّة -> الصحة
+    t = regexp_replace(t, "\\u0640", "")                                 // tatweel: كـــورونا -> كورونا
+    t = regexp_replace(t, "[أإآٱ]", "ا")                                  // alef forms -> ا
+    t = regexp_replace(t, "ة", "ه")                                      // taa marbuta -> ه
+    t = regexp_replace(t, "ى", "ي")                                      // alef maqsura -> ي
+    t = regexp_replace(t, "[ؤ]", "و")
+    t = regexp_replace(t, "[ئ]", "ي")
+    t = regexp_replace(t, "[^\\u0621-\\u064A0-9a-z\\s]", " ")            // keep Arabic letters, digits, latin; drop emoji, #, punctuation
+    t = regexp_replace(t, "([\\u0621-\\u064A])\\1{2,}", "$1")             // كوروووونا -> كورونا (Arabic letters only, so 2000 stays 2000)
+    trim(regexp_replace(t, "\\s+", " "))                                 // one space between words
+  }
+}
