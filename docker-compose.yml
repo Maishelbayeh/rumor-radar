@@ -51,7 +51,7 @@ services:
     image: mongo:7.0
     container_name: rr-mongodb
     ports:
-      - "27017:27017"
+      - "27018:27017"            # host port 27018: 27017 is often taken by a local Windows MongoDB service
     volumes:
       - mongo-data:/data/db
       - ./infra/mongo-init.js:/docker-entrypoint-initdb.d/mongo-init.js:ro   # runs on first start only
