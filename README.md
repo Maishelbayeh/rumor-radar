@@ -53,5 +53,14 @@ python -m venv .venv
 .venv/Scripts/python producer/replayer.py --rate 100
 #    while it runs, type:  rate 1000  |  burst 300  |  stats  |  quit
 #    (or append the same commands to producer/control.txt — this is what the dashboard does)
+
+# 5. Streaming Q1 (Kafka -> parse JSON -> normalize Arabic -> console or MongoDB `posts`)
+(cd spark && sbt "runMain rumorradar.Q1Ingest sink=console")     # prints rows + per-batch progress
+(cd spark && sbt "runMain rumorradar.Q1Ingest sink=mongo")       # writes to MongoDB rumor_radar.posts
+#    in another terminal, a "server" that sends one batch every 2 s:
+.venv/Scripts/python producer/replayer.py --rate 100 --interval 2
 ```
-_More steps (streaming queries, dashboard) are added as each component is built._
+MongoDB is exposed on host port **27018** (`mongodb://localhost:27018`), because 27017 is often
+taken by a locally installed MongoDB service.
+
+_More steps (Q2, dashboard) are added as each component is built._
