@@ -103,3 +103,4 @@ rumor-radar/
 ## Status log (update as we go)
 - 2026-11-17: idea sent on Slack, accepted with the question above.
 - 2026-11-23: one-page proposal written (late; due 21 Nov). Waiting for Approved/Revise.
+- 2026-11-30: Phase 0 done locally — git repo (3 commits), docker-compose (Kafka KRaft `posts`×6 + `alerts`, MongoDB with indexes) verified running, sbt project (Spark 3.4.1 / Scala 2.12.17) compiles and `DataCheck` reads the sample. Not pushed to GitHub yet (no `gh` CLI; Mai creates the public repo on github.com). Next: Phase 1 — Python replayer (task 5).
