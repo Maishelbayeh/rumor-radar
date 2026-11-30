@@ -37,3 +37,6 @@ paper/*.out
 paper/*.bbl
 paper/*.blg
 paper/*.synctex.gz
+
+# replayer runtime control file (written by the dashboard)
+producer/control.txt
