@@ -1,38 +1,35 @@
 #!/usr/bin/env bash
 # Download the full datasets for Rumor Radar (not committed to the repo).
-# Usage:  bash data/download_data.sh
+# Usage:  bash data/download_data.sh        (safe to re-run: skips files already downloaded)
 # Output: data/raw/arafacts/  and  data/raw/arcov19_rumors/
 set -euo pipefail
 
 RAW_DIR="$(dirname "$0")/raw"
-AF_API="https://gitlab.com/api/v4/projects/bigirqu%2FAraFacts/repository"
-AC_API="https://gitlab.com/api/v4/projects/bigirqu%2FArCOV-19/repository"
 AF_RAW="https://gitlab.com/bigirqu/AraFacts/-/raw/master"
 AC_RAW="https://gitlab.com/bigirqu/ArCOV-19/-/raw/master"
+
+# GitLab rate-limits many quick requests (HTTP 429) -> retry with a pause.
+fetch() {  # fetch URL OUTFILE
+  [ -s "$2" ] && return 0
+  curl -fsSL --retry 6 --retry-delay 10 "$1" -o "$2"
+}
 
 mkdir -p "$RAW_DIR/arafacts" "$RAW_DIR/arcov19_rumors/relevant_tweets"
 
 echo "==> AraFacts (6,222 claims)"
-curl -fsSL "$AF_RAW/Dataset/AraFacts/AraFacts.csv"          -o "$RAW_DIR/arafacts/AraFacts.csv"
-curl -fsSL "$AF_RAW/Dataset/AraFacts/AraFacts_content.csv"  -o "$RAW_DIR/arafacts/AraFacts_content.csv"
+fetch "$AF_RAW/Dataset/AraFacts/AraFacts.csv"          "$RAW_DIR/arafacts/AraFacts.csv"
+fetch "$AF_RAW/Dataset/AraFacts/AraFacts_content.csv"  "$RAW_DIR/arafacts/AraFacts_content.csv"
 # Newer extended version (18,598 claims) — optional, uncomment if needed:
-# curl -fsSL "$AF_RAW/Dataset/AraFacts%202/AraFacts%202.csv" -o "$RAW_DIR/arafacts/AraFacts_v2.csv"
+# fetch "$AF_RAW/Dataset/AraFacts%202/AraFacts%202.csv" "$RAW_DIR/arafacts/AraFacts_v2.csv"
 
-echo "==> ArCOV19-Rumors: claims file + 138 relevant_tweets files"
-curl -fsSL "$AC_RAW/ArCOV19-Rumors/claim_verification/claims" \
-     -o "$RAW_DIR/arcov19_rumors/claims.tsv"
+echo "==> ArCOV19-Rumors: claims file + one relevant_tweets file per claim"
+fetch "$AC_RAW/ArCOV19-Rumors/claim_verification/claims" "$RAW_DIR/arcov19_rumors/claims.tsv"
 
-# List all relevant_tweets files via the API (handles pagination), then download each.
-page=1
-while :; do
-  names=$(curl -fsSL "$AC_API/tree?path=ArCOV19-Rumors/claim_verification/relevant_tweets&ref=master&per_page=100&page=$page" \
-          | python -c "import sys,json;[print(x['name']) for x in json.load(sys.stdin) if x['name'].endswith('.txt')]")
-  [ -z "$names" ] && break
-  for n in $names; do
-    curl -fsSL "$AC_RAW/ArCOV19-Rumors/claim_verification/relevant_tweets/$n" \
-         -o "$RAW_DIR/arcov19_rumors/relevant_tweets/$n"
-  done
-  page=$((page+1))
+# Claim IDs are the first column of claims.tsv (001 ... 138); tweets are in claimNNN.txt
+for id in $(tail -n +2 "$RAW_DIR/arcov19_rumors/claims.tsv" | cut -f1 | tr -d '\r'); do
+  fetch "$AC_RAW/ArCOV19-Rumors/claim_verification/relevant_tweets/claim$id.txt" \
+        "$RAW_DIR/arcov19_rumors/relevant_tweets/claim$id.txt"
+  sleep 0.3
 done
 
 echo "==> Done. Files in: $RAW_DIR"
