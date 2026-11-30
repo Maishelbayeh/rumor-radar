@@ -7,3 +7,4 @@ Every generated piece was read, run and explained by me before committing.
 |---|---|---|
 | 2026-11-24 | Checking that ArCOV19-Rumors tweet text is available; data README, download script, sample | Ran the script, opened the files, confirmed the columns |
 | 2026-11-30 | Repo skeleton (.gitignore, README), docker-compose for Kafka + MongoDB, sbt project setup | Started the containers, listed topics, compiled the sbt project |
+| 2026-11-30 | Python replayer (rate control, shares, late events, reworded bursts); fixing the download script on Windows | Ran it at 200 → 1000 posts/s, checked partitions and that each author stays in one partition |
