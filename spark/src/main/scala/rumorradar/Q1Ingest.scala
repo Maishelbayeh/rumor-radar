@@ -5,13 +5,14 @@ import org.apache.spark.sql.functions._
 import org.apache.spark.sql.streaming.{StreamingQueryListener, Trigger}
 import org.apache.spark.sql.types._
 
-/** Streaming Q1 (skeleton, task 6): Kafka `posts` -> parse JSON -> normalize Arabic text -> console or MongoDB `posts`.
-  * Later steps add: Bloom filter (reposts), MinHash LSH match, LR rumor probability.
+/** Streaming Q1: Kafka `posts` -> parse JSON -> normalize Arabic text -> MinHash LSH match to a known claim
+  * -> console or MongoDB `posts`. Needs the index first:  sbt "runMain rumorradar.BuildClaimIndex"
+  * Later steps add: Bloom filter (reposts), LR rumor probability.
   *
   * Run (from spark/):
   *   sbt "runMain rumorradar.Q1Ingest sink=console"
   *   sbt "runMain rumorradar.Q1Ingest sink=mongo"
-  * Options (key=value): sink=console|mongo  trigger=2 (seconds)  startingOffsets=latest|earliest  seconds=0 (0 = run forever)
+  * Options (key=value): sink=console|mongo  trigger=2 (seconds)  startingOffsets=latest|earliest  seconds=0 (0 = run forever)  minSim=0.5
   */
 object Q1Ingest {
 
@@ -35,6 +36,7 @@ object Q1Ingest {
     val seconds         = opt.getOrElse("seconds", "0").toLong
     val bootstrap       = opt.getOrElse("bootstrap", "localhost:9092")
     val mongoUri        = opt.getOrElse("mongo", "mongodb://localhost:27018")
+    val minSim          = opt.getOrElse("minSim", "0.5").toDouble   // Jaccard needed to call it a match
 
     val spark = SparkSession.builder()
       .appName("RumorRadar-Q1")
@@ -57,31 +59,40 @@ object Q1Ingest {
     // 2) PARSE + NORMALIZE
     val posts = parseAndNormalize(raw)
 
-    // 3) SINK
+    // 3) MATCH + SINK. Everything runs inside foreachBatch: each micro-batch is a normal DataFrame, so we can
+    //    join it with the claim index and keep the best claim per post (groupBy) without needing a watermark.
+    val index = ClaimMatcher.loadIndex(spark)
     val checkpoint = s"checkpoints/q1-$sink"        // Kafka offsets are saved here -> restart continues where it stopped
-    val writer = sink match {
-      case "console" =>
-        posts.select(col("kafka_partition"), col("kafka_offset"), col("author_id"), col("type"),
-            col("event_time"), col("latency_ms"), substring(col("text_norm"), 1, 50).as("text_norm"))
-          .writeStream.format("console").option("truncate", "false").option("numRows", "5")
-      case "mongo" =>
-        // foreachBatch: every micro-batch is written with the normal (batch) MongoDB writer.
-        // Errors surface immediately, and we can print how many documents each batch wrote.
-        posts.writeStream.foreachBatch { (batch: DataFrame, batchId: Long) =>
-          batch.persist()
-          batch.write.format("mongodb").mode("append")
+    val writer = posts.writeStream.foreachBatch { (batch: DataFrame, batchId: Long) =>
+      val t0 = System.currentTimeMillis()
+      batch.persist()                               // read this micro-batch from Kafka ONCE (matching uses it 3 times)
+      val matched = ClaimMatcher.matchPosts(batch, index, minSim).persist()
+      val counts = matched.agg(count(lit(1)), sum(col("matched").cast("int"))).head()   // forces the matching now
+      val (n, withMatch) = (counts.getLong(0), Option(counts.get(1)).map(_.toString.toLong).getOrElse(0L))
+      val nowMs = System.currentTimeMillis()
+      val out = matched
+        .withColumn("processed_at", (lit(nowMs) / 1000).cast("timestamp"))
+        .withColumn("latency_ms", lit(nowMs) - col("sent_at_ms"))   // replayer sent it -> Spark matched it
+
+      sink match {
+        case "console" =>
+          out.select(col("author_id"), col("type"), col("latency_ms"), col("match.claim_id").as("claim_id"),
+              col("match.similarity").as("sim"), col("matched"), substring(col("text_norm"), 1, 45).as("text_norm"))
+            .orderBy(desc_nulls_last("sim")).show(5, truncate = false)
+        case "mongo" =>
+          out.write.format("mongodb").mode("append")
             .option("spark.mongodb.connection.uri", mongoUri)
             .option("spark.mongodb.database", "rumor_radar")
             .option("spark.mongodb.collection", "posts")
             .save()                                 // _id = post_id -> upsert: re-running a batch never duplicates
-          println(f">>> batch $batchId%4d -> MongoDB posts: ${batch.count()}%d documents written")
-          batch.unpersist()
-          ()
-        }
-      case other => sys.error(s"unknown sink: $other")
+        case other => sys.error(s"unknown sink: $other")
+      }
+      println(f">>> batch $batchId%4d | $n%5d posts | $withMatch%4d matched a known claim (sim >= $minSim) | " +
+        f"match+write ${System.currentTimeMillis() - t0}%5d ms -> $sink")
+      matched.unpersist(); batch.unpersist()
+      ()
     }
     val query = writer
-      .outputMode("append")                          // each post is written once; no aggregation in Q1
       .option("checkpointLocation", checkpoint)
       .trigger(Trigger.ProcessingTime(s"$triggerSec seconds"))
       .queryName(s"q1-$sink")
@@ -104,9 +115,7 @@ object Q1Ingest {
       .withColumn("_id", col("post_id"))                                    // MongoDB key -> a replayed batch overwrites, no duplicates
       .withColumn("event_time", to_timestamp(col("event_time")))            // "2026-11-30T20:34:43.123Z" -> timestamp
       .withColumn("text_norm", ArabicText.normalize(col("text")))
-      .withColumn("processed_at", current_timestamp())
-      .withColumn("latency_ms",                                             // sent by replayer -> processed by Spark
-        expr("unix_millis(processed_at) - sent_at_ms"))
+
 }
 
 /** After each micro-batch, print: batch number, rows read, rates, and the Kafka offsets reached per partition.
