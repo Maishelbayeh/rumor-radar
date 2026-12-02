@@ -1,5 +1,6 @@
 package rumorradar
 
+import org.apache.spark.broadcast.Broadcast
 import org.apache.spark.ml.feature.{HashingTF, MinHashLSH, MinHashLSHModel}
 import org.apache.spark.ml.linalg.Vector
 import org.apache.spark.sql.{Column, DataFrame, SparkSession}
@@ -15,6 +16,7 @@ import scala.util.hashing.MurmurHash3
   * P(candidate) = 1 - (1 - J^4)^20, which jumps around J = (1/20)^(1/4) ≈ 0.47.
   * Spark's MinHashLSH alone uses r = 1 (OR only), so we compute the 80 hashes with it and do the banding ourselves.
   * For candidates only, we compute the exact Jaccard similarity and keep the best claim per post.
+  * MurmurHash3.seqHash gives an Int key per band, the same in the batch index and in the streaming match.
   */
 object ClaimMatcher {
   val Bands       = 20                // b
@@ -48,11 +50,11 @@ object ClaimMatcher {
     .setNumHashTables(NumHashes).setSeed(Seed).setInputCol("features").setOutputCol("hashes")
 
   /** 80 hash values -> 20 band keys (one number per band of 4 values). */
-  val bandKeys: UserDefinedFunction = udf { hs: Seq[Vector] =>
+  def bandKeysOf(hs: Seq[Vector]): Seq[Int] =
     hs.map(_(0).toLong).grouped(RowsPerBand).map(g => MurmurHash3.seqHash(g)).toSeq
-  }
+  val bandKeys: UserDefinedFunction = udf(bandKeysOf _)
 
-  /** Add (band, key) rows: one row per band. */
+  /** Add (band, key) rows: one row per band (used to build the index and for claim-claim comparisons). */
   def toBands(hashed: DataFrame, idCol: String): DataFrame =
     hashed.select(col(idCol), posexplode(bandKeys(col("hashes"))).as(Seq("band", "key")))
 
@@ -60,37 +62,57 @@ object ClaimMatcher {
   def jaccard(a: Column, b: Column): Column =
     size(array_intersect(a, b)).cast("double") / size(array_union(a, b))
 
-  /** What Q1 loads once at start-up. */
-  case class Index(model: MinHashLSHModel, claims: DataFrame, bands: DataFrame)
+  /** Result stored inside each post (embedded in MongoDB `posts`). */
+  case class Match(claim_id: String, similarity: Double, claim_label: String)
+
+  /** What Q1 loads once at start-up.
+    * lookup: (band, key) -> claim ids that have this key in this band   (the LSH "buckets")
+    * claimSets: claim id -> (set of words, label)                      (for the exact Jaccard)
+    * Both are small (6K claims), so they are BROADCAST: every executor gets one copy, and each post is matched
+    * locally without any shuffle/join. */
+  case class Index(model: MinHashLSHModel,
+                   lookup: Broadcast[Map[(Int, Int), Array[String]]],
+                   claimSets: Broadcast[Map[String, (Set[String], String)]])
+
+  def buildIndex(spark: SparkSession, model: MinHashLSHModel, claims: DataFrame, bands: DataFrame): Index = {
+    val lookup = bands.select("band", "key", "claim_id").collect()
+      .groupBy(r => (r.getInt(0), r.getInt(1))).map { case (k, rows) => k -> rows.map(_.getString(2)) }
+    val sets = claims.select("claim_id", "tokens", "label").collect()
+      .map(r => r.getString(0) -> (r.getSeq[String](1).toSet, r.getString(2))).toMap
+    Index(model, spark.sparkContext.broadcast(lookup), spark.sparkContext.broadcast(sets))
+  }
 
   def loadIndex(spark: SparkSession): Index = {
-    val claims = spark.read.parquet(ClaimsPath).cache()
-    val bands  = spark.read.parquet(BandsPath).cache()
-    println(s">>> claim index loaded: ${claims.count()} claims, ${bands.count()} band rows")
-    Index(MinHashLSHModel.load(ModelPath), claims, bands)
+    val index = buildIndex(spark, MinHashLSHModel.load(ModelPath), spark.read.parquet(ClaimsPath), spark.read.parquet(BandsPath))
+    println(s">>> claim index loaded: ${index.claimSets.value.size} claims, ${index.lookup.value.size} LSH buckets")
+    index
+  }
+
+  /** For one post: band keys -> candidate claims -> exact Jaccard -> best claim (or null if no candidate). */
+  def bestMatchUdf(index: Index): UserDefinedFunction = {
+    val lookup = index.lookup
+    val sets = index.claimSets
+    udf { (hashes: Seq[Vector], toks: Seq[String]) =>
+      val post = toks.toSet
+      val candidates = bandKeysOf(hashes).zipWithIndex.flatMap { case (k, band) => lookup.value.getOrElse((band, k), Array.empty[String]) }.distinct
+      if (candidates.isEmpty) null
+      else candidates.map { id =>
+        val (claim, label) = sets.value(id)
+        val inter = post.count(claim.contains)
+        Match(id, math.round(inter.toDouble / (post.size + claim.size - inter) * 1e4) / 1e4, label)   // |A∩B| / |A∪B|
+      }.maxBy(_.similarity)
+    }
   }
 
   /** posts (with post_id, text_norm) -> same rows + `match` {claim_id, similarity, claim_label} (null if no candidate)
-    * + `matched` (similarity >= minSim). Works on a static DataFrame, i.e. inside foreachBatch. */
+    * + `matched` (similarity >= minSim). One narrow step per post: no join, no shuffle. */
   def matchPosts(posts: DataFrame, index: Index, minSim: Double): DataFrame = {
-    val withTokens = posts.select(col("post_id"), tokens(col("text_norm")).as("tokens"))
-      .where(size(col("tokens")) > 0)                       // MinHash needs at least one word
-    val hashed = index.model.transform(hashingTF.transform(withTokens))
-
-    // 1) candidates: same key in the same band (join instead of comparing every post with every claim)
-    val candidates = toBands(hashed, "post_id")
-      .join(broadcast(index.bands), Seq("band", "key"))
-      .select("post_id", "claim_id").distinct()
-
-    // 2) exact Jaccard for the candidates only, keep the best claim per post
-    val best = candidates
-      .join(withTokens, "post_id")
-      .join(broadcast(index.claims.select(col("claim_id"), col("tokens").as("claim_tokens"), col("label"))), "claim_id")
-      .withColumn("similarity", round(jaccard(col("tokens"), col("claim_tokens")), 4))
-      .groupBy("post_id")
-      .agg(max_by(struct(col("claim_id"), col("similarity"), col("label").as("claim_label")), col("similarity")).as("match"))
-
-    posts.join(best, Seq("post_id"), "left")
+    // a post with no usable word gets a dummy token: MinHash needs at least one, and no claim contains it
+    val withTokens = posts.withColumn("tokens", tokens(col("text_norm")))
+      .withColumn("tokens", when(size(col("tokens")) > 0, col("tokens")).otherwise(array(lit("<empty>"))))
+    index.model.transform(hashingTF.transform(withTokens))
+      .withColumn("match", bestMatchUdf(index)(col("hashes"), col("tokens")))
       .withColumn("matched", coalesce(col("match.similarity") >= minSim, lit(false)))
+      .drop("tokens", "features", "hashes")
   }
 }
