@@ -23,6 +23,7 @@ object ArabicText {
 
   def normalize(c: Column): Column = {
     var t = lower(nfkc(c))                                               // NFKC, then Latin letters (PUBG -> pubg)
+    t = translate(t, "٠١٢٣٤٥٦٧٨٩", "0123456789")                         // Arabic-Indic digits: ١٠٠ -> 100
     t = regexp_replace(t, "https?://\\S+|www\\.\\S+", " ")               // links
     t = regexp_replace(t, "@\\w+", " ")                                  // @mentions
     t = regexp_replace(t, "[\\u064B-\\u0652\\u0670]", "")                // tashkeel (harakat): الصّحّة -> الصحة
