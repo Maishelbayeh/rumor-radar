@@ -67,7 +67,7 @@ object BuildClaimIndex {
     println(f">>> index built + saved in ${(System.nanoTime() - t0) / 1e9}%.1f s")
 
     // 5) Sanity check A: every claim, used as a query, must find itself (similarity 1.0)
-    val self = matchPosts(claims.select(col("claim_id").as("post_id"), col("text_norm")), Index(model, claims, bands), 0.5)
+    val self = matchPosts(claims.select(col("claim_id").as("post_id"), col("text_norm")), buildIndex(spark, model, claims, bands), 0.5)
     val found = self.where(col("match.claim_id") === col("post_id") || col("match.similarity") === 1.0).count()
     println(s">>> self-match: $found / ${claims.count()} claims find themselves (or an identical claim)")
 
