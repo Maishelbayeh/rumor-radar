@@ -1,6 +1,9 @@
 package rumorradar
 
+import java.text.Normalizer
+
 import org.apache.spark.sql.Column
+import org.apache.spark.sql.expressions.UserDefinedFunction
 import org.apache.spark.sql.functions._
 
 /** Arabic text normalization, written with built-in Spark functions (no UDF -> Spark can optimize it).
@@ -12,8 +15,14 @@ import org.apache.spark.sql.functions._
   */
 object ArabicText {
 
+  /** Unicode NFKC: turns "presentation forms" (ﺳﻴﺪﺓ, U+FE70-U+FEFF, look Arabic but are different code points)
+    * into normal letters (سيدة). Found in AraFacts claim MIS_2160. Spark 3.4 has no built-in for this -> small UDF. */
+  val nfkc: UserDefinedFunction = udf { s: String =>
+    if (s == null) null else Normalizer.normalize(s, Normalizer.Form.NFKC)
+  }
+
   def normalize(c: Column): Column = {
-    var t = lower(c)                                                     // Latin letters (PUBG -> pubg)
+    var t = lower(nfkc(c))                                               // NFKC, then Latin letters (PUBG -> pubg)
     t = regexp_replace(t, "https?://\\S+|www\\.\\S+", " ")               // links
     t = regexp_replace(t, "@\\w+", " ")                                  // @mentions
     t = regexp_replace(t, "[\\u064B-\\u0652\\u0670]", "")                // tashkeel (harakat): الصّحّة -> الصحة
