@@ -13,18 +13,25 @@ object Common {
     args.map(_.split("=", 2)).collect { case Array(k, v) => k -> v }.toMap
 
   def session(name: String, opt: Map[String, String] = Map.empty): SparkSession = {
-    val spark = SparkSession.builder()
+    val builder = SparkSession.builder()
       .appName(name)
       .master("local[*]")
       .config("spark.sql.session.timeZone", "UTC")
       .config("spark.sql.shuffle.partitions", opt.getOrElse("partitions", "2"))  // Q2 state is small; each state partition = files per batch
-      .getOrCreate()
+      // Checkpoint + state files through the Hadoop FileSystem API instead of the default FileContext API.
+      // Measured on Windows (KafkaReadBench): walCommit ~430 ms -> ~20 ms, commitOffsets ~460 ms -> ~20 ms per batch.
+      // Safe for a local disk (atomic rename); the FileContext default matters only for HDFS-like stores.
+      .config("spark.sql.streaming.checkpointFileManagerClass",
+        "org.apache.spark.sql.execution.streaming.FileSystemBasedCheckpointFileManager")
+    opt.filter(_._1.startsWith("spark.")).foreach { case (k, v) => builder.config(k, v) }  // any spark.* option from the command line
+    val spark = builder.getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     spark.streams.addListener(new ProgressPrinter)   // prints proof of streaming after every micro-batch
     spark
   }
 
   def mongoUri(opt: Map[String, String]): String = opt.getOrElse("mongo", "mongodb://localhost:27018")
+  def bootstrap(opt: Map[String, String]): String = opt.getOrElse("bootstrap", "localhost:9092")
 
   // The JSON the replayer sends (see producer/replayer.py)
   val postSchema: StructType = new StructType()
@@ -40,15 +47,39 @@ object Common {
 
   /** Kafka topic `posts` as an unbounded streaming DataFrame, parsed and normalized. */
   def kafkaPosts(spark: SparkSession, opt: Map[String, String]): DataFrame = {
-    val raw = spark.readStream
-      .format("kafka")
-      .option("kafka.bootstrap.servers", opt.getOrElse("bootstrap", "localhost:9092"))
-      .option("subscribe", "posts")
-      .option("startingOffsets", opt.getOrElse("startingOffsets", "latest"))  // latest = only posts sent after start
-      .option("failOnDataLoss", "false")
-      .load()                                       // columns: key, value, topic, partition, offset, timestamp
-    parseAndNormalize(raw)
+    parseAndNormalize(kafkaTopic(spark, opt, "posts"))
   }
+
+  /** A Kafka topic as an unbounded streaming DataFrame: key, value, topic, partition, offset, timestamp. */
+  def kafkaTopic(spark: SparkSession, opt: Map[String, String], topic: String): DataFrame =
+    spark.readStream
+      .format("kafka")
+      .option("kafka.bootstrap.servers", bootstrap(opt))
+      .option("subscribe", topic)
+      .option("startingOffsets", opt.getOrElse("startingOffsets", "latest"))  // latest = only messages sent after start
+      .option("failOnDataLoss", "false")
+      // Kafka's default fetch.max.wait.ms = 500: a fetch sent ahead for data that is not there yet can hold the next
+      // task up to 0.5 s. Measured (KafkaReadBench, 300/s): read-only batch median 592 ms -> 427 ms with 10 ms.
+      .option("kafka.fetch.max.wait.ms", "10")
+      .options(opt.filter { case (k, _) => k.startsWith("kafka.") && k != "kafka.bootstrap.servers" })  // e.g. kafka.fetch.max.wait.ms=10
+      .load()
+
+  // The JSON Q1 writes to Kafka `matched` (one message per post that matched a known claim)
+  val matchedSchema: StructType = new StructType()
+    .add("post_id", StringType)
+    .add("claim_id", StringType)
+    .add("author_id", StringType)
+    .add("event_time", StringType)
+    .add("similarity", DoubleType)
+    .add("sent_at_ms", LongType)
+
+  /** Kafka topic `matched` (written by Q1) -> (post_id, claim_id, author_id, event_time, similarity, sent_at_ms). */
+  def kafkaMatched(spark: SparkSession, opt: Map[String, String]): DataFrame =
+    kafkaTopic(spark, opt, "matched")
+      .select(from_json(col("value").cast("string"), matchedSchema).as("m"))
+      .select("m.*")
+      .where(col("claim_id").isNotNull && col("author_id").isNotNull)
+      .withColumn("event_time", to_timestamp(col("event_time")))
 
   def parseAndNormalize(raw: DataFrame): DataFrame =
     raw
