@@ -28,9 +28,11 @@ object MatchBench {
     val tf     = ClaimMatcher.hashingTF.transform(toks)
     val hashed = index.model.transform(tf)
     val full   = ClaimMatcher.matchPosts(norm, index, 0.5)
+    val model  = RumorModel.load()
+    val scored = model.map(m => "rumor model only" -> RumorModel.score(norm, m)).toSeq
 
     val steps = Seq("read (cached)" -> tweets, "+ normalize" -> norm, "+ tokens" -> toks, "+ HashingTF" -> tf,
-      "+ MinHash (80)" -> hashed, "+ match (bands, Jaccard)" -> full)
+      "+ MinHash (80)" -> hashed, "+ match (bands, Jaccard)" -> full) ++ scored
     println(f">>> $n tweets, 6 partitions, best of 3 runs")
     steps.foreach { case (name, df) =>
       val ms = time(df)
