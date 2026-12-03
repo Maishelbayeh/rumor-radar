@@ -44,3 +44,6 @@ paper/*.synctex.gz
 
 # replayer runtime control file (written by the dashboard)
 producer/control.txt
+
+# benchmark raw output (summaries are in evaluation/results/batches.csv)
+evaluation/results/*.replayer
