@@ -11,7 +11,7 @@ debunked (even if reworded)? Does it look like a new rumor? Which claims are spr
 Python replayer ──► Kafka `posts` (6 partitions, key = author_id)
                         │
                         ▼
-  Q1 (Spark Structured Streaming, Scala): normalize Arabic → [Bloom filter] → MinHash LSH match → [LR rumor probability]
+  Q1 (Spark Structured Streaming, Scala): normalize Arabic → [Bloom filter] → MinHash LSH match → LR rumor probability
         │                                   │
         ▼                                   ▼
   MongoDB `posts`              Kafka `matched` (3 partitions, key = claim_id; only matched posts)
@@ -62,9 +62,13 @@ bash spark/submit.sh rumorradar.DataCheck
 # 5. Build the MinHash LSH index of known claims (once; also fills MongoDB `claims`)
 bash spark/submit.sh rumorradar.BuildClaimIndex                  # expect: self-match: 6222 / 6222
 
+# 5b. Train the rumor-probability model (once, ~3 min; LR on ArCOV19, split by claim -> models/rumor_lr)
+bash spark/submit.sh rumorradar.TrainRumorModel                  # prints AUC, precision/recall/F1 on 38 unseen claims
+
 # 6. Streaming: Q1 + Q2 together (terminal 1)
 bash spark/submit.sh rumorradar.RunAll alertAccounts=50
-#    Q1: Kafka posts -> normalize -> LSH match -> MongoDB `posts` + Kafka `matched`
+#    Q1: Kafka posts -> normalize -> LSH match -> rumor_prob for unmatched posts -> status
+#        (known_rumor | likely_rumor | unknown) -> MongoDB `posts`; known_rumor posts -> Kafka `matched`
 #    Q2: Kafka matched -> windows + HLL -> MongoDB `claim_windows`, alerts -> Kafka/MongoDB `alerts`
 #    or Q1 alone with console output:  bash spark/submit.sh rumorradar.Q1Ingest sink=console
 
@@ -88,7 +92,10 @@ bash evaluation/bench_read.sh LABEL RATE 60               # Kafka read-only diag
 Check the stored matches (burst accuracy, examples of real tweets matched to debunked claims):
 `docker exec -i rr-mongodb mongosh rumor_radar --quiet < evaluation/check_matches.js`
 
+Check the post status (counts per status, rule checks, likely_rumor examples):
+`docker exec -i rr-mongodb mongosh rumor_radar --quiet < evaluation/check_status.js`
+
 MongoDB is exposed on host port **27018** (`mongodb://localhost:27018`), because 27017 is often
 taken by a locally installed MongoDB service.
 
-_More steps (Bloom filter, rumor model, dashboard) are added as each component is built._
+_More steps (Bloom filter, dashboard) are added as each component is built._
