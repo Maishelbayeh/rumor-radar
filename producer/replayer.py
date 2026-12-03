@@ -11,7 +11,8 @@ Runtime control (same commands from the terminal or from producer/control.txt, w
   interval 2          send in ticks: every 2 s one batch of rate*2 posts (0 = continuous, one by one)
   burst [N] [CLAIM]   inject N reworded copies of a debunked AraFacts claim from N distinct accounts
   share 0.3           probability that a message is a share of a recent post
-  late 0.1            fraction of posts whose event_time is 1-4 min in the past (tests the watermark)
+  late 0.1            fraction of posts whose event_time is in the past (tests the watermark)
+  latemax 420         how late, at most, in seconds (default 240 = 4 min; > 300 = some posts behind Q2's 5-min watermark)
   stats | quit
 
 Run:  python producer/replayer.py --rate 100                 (continuous: one post every 10 ms)
@@ -106,6 +107,7 @@ class Replayer:
         self.rate = args.rate
         self.share_prob = args.share_prob
         self.late_frac = args.late_frac
+        self.late_max = args.late_max        # late posts are 60..late_max seconds old
         self.interval = args.interval        # 0 = continuous; N > 0 = send one batch every N seconds
         self.running = True
         self.lock = threading.Lock()
@@ -145,7 +147,7 @@ class Replayer:
 
     def event_time(self, now):
         if self.rng.random() < self.late_frac:            # late / out-of-order post
-            return iso_utc(now - self.rng.uniform(60, 240))
+            return iso_utc(now - self.rng.uniform(60, max(60, self.late_max)))
         return iso_utc(now)
 
     def on_delivery(self, err, _msg):
@@ -211,6 +213,8 @@ class Replayer:
                     self.schedule_burst(n, rest[1] if len(rest) > 1 else None)
                 elif cmd == "interval":
                     self.interval = max(0.0, float(rest[0])); print(f"interval -> {self.interval}s")
+                elif cmd == "latemax":
+                    self.late_max = float(rest[0]); print(f"late posts up to {self.late_max:.0f}s old")
                 elif cmd == "share":
                     self.share_prob = float(rest[0]); print(f"share probability -> {self.share_prob}")
                 elif cmd == "late":
@@ -296,6 +300,7 @@ def main():
     ap.add_argument("--accounts", type=int, default=5000, help="number of simulated accounts")
     ap.add_argument("--share-prob", type=float, default=0.2)
     ap.add_argument("--late-frac", type=float, default=0.05)
+    ap.add_argument("--late-max", type=float, default=240, help="max lateness of late posts, seconds")
     ap.add_argument("--duration", type=float, default=None, help="stop after N seconds (for benchmarks)")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--data-dir", default=os.path.join(REPO, "data"))
