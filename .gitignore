@@ -14,6 +14,10 @@ target/
 .bloop/
 metals.sbt
 
+# Data and logs (full datasets come from data/download_data.sh)
+data/raw/
+*.log
+
 # Spark local output
 spark-warehouse/
 checkpoints/
