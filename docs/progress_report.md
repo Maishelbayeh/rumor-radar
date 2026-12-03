@@ -24,7 +24,7 @@
 | 8 | Q2: windows + HLL + alerts | ✅ صحيح، وبيلحق على `300/s` (بيقرأ من topic `matched`) |
 | 9 | فيديو الـ progress check (`12 Dec`) | ⏳ السيناريو انفحص، والسكريبت بـ `docs/progress_video_script.md` |
 | 10 | Bloom filter | ⏳ |
-| 11 | Logistic regression (MLlib) | ⏳ |
+| 11 | Logistic regression (MLlib) | ✅ v1 (نص بس)، ومربوط بـ Q1: `status` + `rumor_prob` |
 | 12 | Evaluation (LSH/HLL/Bloom + throughput) | 🟡 قياس الـ batches على 3 سرعات جاهز (`evaluation/bench_batches.sh`)، والباقي ⏳ |
 | 13 | Spark SQL batch queries | ⏳ |
 | 14 | Streamlit dashboard | ⏳ |
@@ -38,7 +38,7 @@
 
 النظام بيجاوب على 3 أسئلة:
 1. هل هاد الـ post **بيعيد** إشاعة مكذّبة قبل؟ (MinHash LSH) ✅ مبني
-2. إذا لا، هل **شكله** إشاعة جديدة؟ (Logistic Regression) ⏳ لسا
+2. إذا لا، هل **شكله** إشاعة جديدة؟ (Logistic Regression) ✅ v1 مبني
 3. أي إشاعات عم **تنتشر أسرع** هلأ؟ (Q2: windows + HyperLogLog) ✅ مبني
 
 ---
@@ -83,7 +83,7 @@
 
 **ليش topic `matched`؟** قبل، Q1 و Q2 كانوا يطابقوا كل post، يعني الشغل بينعمل مرتين. هلأ Q1 بيطابق مرة وحدة وبيبعث النتيجة. وQ2 لسا **stateful query بتقرأ من Kafka** زي ما بيطلب الـ brief. والـ key هو `claim_id`، فكل posts نفس الإشاعة بتروح على نفس الـ partition.
 
-**شو مبني من هاد:** كل اللي بالرسمة. **شو لسا مش مبني:** Bloom filter (جوّا Q1)، الـ LR model (جوّا Q1)، الـ dashboard، الـ batch queries.
+**شو مبني من هاد:** كل اللي بالرسمة، و الـ LR model جوّا Q1 (بيعطي `rumor_prob` و `status` لكل post). **شو لسا مش مبني:** Bloom filter (جوّا Q1)، الـ dashboard، الـ batch queries.
 
 ### الملفات
 
@@ -388,6 +388,85 @@ docker exec -i rr-mongodb mongosh rumor_radar --eval 'db.settings.updateOne({_id
 
 ---
 
+### Task 11 — الـ rumor model (للـ posts اللي ما انطابقت)
+
+**المشكلة:** الـ LSH بيعرف بس الإشاعات اللي بـ AraFacts. إذا طلعت إشاعة **جديدة**، ما بيلاقيها.
+**الحل:** `LogisticRegression` (Spark MLlib) بيعطي كل post `rumor_prob`، يعني قديش "شكله" إشاعة.
+
+**الخطوات** (`TrainRumorModel.scala`، batch، بينعمل مرة وحدة):
+
+1. **الداتا:** `9,414` tweet من ArCOV19، كل وحدة مربوطة بـ claim (`claim001`..`claim138`)
+   - `rumor = 1` إذا الـ tweet label تبعها `False` (بتنشر معلومة غلط): `1,753`
+   - `rumor = 0` إذا `True` أو `Other` (بتقول الحقيقة، أو بتكذّب الإشاعة، أو بتحكي عن الموضوع بس): `7,661`
+2. **التقسيم حسب الـ claim، مش حسب الـ tweet:** `100` claim للـ training، و `38` للـ test
+   - كل tweets الـ claim الواحد بتكون بنفس الجهة
+   - **ليش؟** لو قسمنا حسب الـ tweet، نفس الإشاعة بصياغات مختلفة رح تكون بالـ train والـ test، والنتيجة رح تطلع أحلى من الحقيقة. وشغلة الموديل بـ Q1 هي بالضبط الإشاعات اللي **ما شافها**
+3. **الـ features (v1، نص بس):**
+   - كلمات `text_norm` → `HashingTF` (65,536) → `IDF`
+   - `rm_urgency`: كم كلمة استعجال (`عاجل`، `انشروا`، `حصري`، `تحذير` ...)
+   - `rm_has_link`: فيه رابط؟ (`1` / `0`)
+   - `rm_excl`: كم `!` (لحد 5)
+4. **class weights:** الإشاعات ~15% من الـ training، فكل tweet إشاعة وزنها `5.62`. هيك الموديل ما بيتعلّم يقول "مش إشاعة" دايماً
+5. **بينحفظ** بـ `models/rumor_lr` كـ `PipelineModel`
+
+**النتائج على الـ 38 claim اللي ما شافها** (`1,160` tweet، منها `506` إشاعة):
+
+| | قيمة | يعني |
+|---|---|---|
+| ROC AUC | `0.713` | `0.5` = تخمين عشوائي، `1.0` = مثالي |
+| threshold `0.5` | precision `0.749`، recall `0.419`، F1 `0.537` | |
+| threshold `0.7` (اللي بنستعمله) | precision `0.771`، recall `0.287`، F1 `0.418` | لما يقول "إشاعة"، صح ~77% من المرات. بس بيلقط ~29% من الإشاعات بس |
+
+- **ليش 0.7؟** الـ `likely_rumor` بيروح لمراجعة إنسان (fact-checker)، فبدنا الـ precision عالي، عشان ما نغرّقه بإنذارات غلط
+- **قارنّا** مع موديل بيتدرّب على `True` ضد `False` بس (بدون `Other`): F1 `0.71`. بس الـ test تبعه كمان بدون `Other`، فالرقمين مش قابلين للمقارنة. وبالـ stream أغلب الـ posts `Other`، فاحتفظنا بالأول
+
+**جوّا Q1، لكل post:**
+
+| `status` | الشرط | لوين بيروح |
+|---|---|---|
+| `known_rumor` | LSH similarity `>= 0.5` مع claim مكذّب | MongoDB `posts` + Kafka `matched` → Q2 |
+| `likely_rumor` | ما انطابق، و `rumor_prob >= 0.7` | MongoDB `posts` بس (ما إله `claim_id`، فQ2 ما بيقدر يعدّه لكل claim) |
+| `unknown` | غير هيك | MongoDB `posts` بس |
+
+- الـ `rumor_prob` بينكتب بس للـ posts اللي **ما** انطابقت، والـ `known_rumor` بيضل `null`
+- الـ threshold بيتغيّر: `likelyRumor=0.7`
+
+**مشكلة سرعة لقيناها وحلّيناها:**
+- أول نسخة استعملت `PipelineModel.transform` جوّا الـ stream، فصار Q1 `~7 s` بالـ batch بدل `~1.6`
+- الـ Spark UI بيّن إنه كل task كانت تفكّ (deserialize) الموديل (`2 × 65,536` رقم) من جديد، `~0.5 s` لكل task
+- **الحل:** نفس فكرة الـ LSH index، `broadcast`. بنطلّع من الموديل أرقام الـ `IDF` والـ `coefficients` والـ `intercept`، وبنبعثهم مرة وحدة. والـ UDF بيحسب:
+  ```
+  rumor_prob = 1 / (1 + e^-(intercept + Σ coef_i × tfidf_i + coef_urgency × urgency + coef_link × has_link + coef_excl × excl))
+  ```
+- ✅ فحصنا إنه **نفس الأرقام بالضبط**: `max |difference| = 0.000000` على `1,160` tweet
+- بعد الحل: Q1 median `1.9 s` على `100/s` (trigger 2 s)، و Q2 `3.8 s` (trigger 5 s)
+
+✅ **فحص بـ MongoDB** (`evaluation/check_status.js`)، تشغيل `100/s` + `burst 100`:
+
+| الفحص | النتيجة |
+|---|---|
+| عدد كل status | `unknown 8,392` (متوسط prob `0.04`)، `likely_rumor 1,394` (`0.96`)، `known_rumor 312` |
+| `known_rumor` بدون match، أو معه `rumor_prob` | `0` و `0` ✅ |
+| `likely_rumor` و `rumor_prob < 0.7` | `0` ✅ |
+| `unknown` / `likely_rumor` بدون `rumor_prob` | `0` ✅ |
+| `likely_rumor` حسب الـ truth | `False 1,333`، `Other 41`، `True 20` |
+
+⚠️ **انتبهي:** الـ `96%` صح بالـ stream **مش رقم حقيقي**. الـ replayer بيبعث نفس tweets ArCOV19، و ~88% منها كانت بالـ training. الرقم الصادق هو تبع الـ 38 claim (`precision 0.77`)، وهاد اللي بينكتب بالـ paper.
+
+**كيف تفحصي بـ MongoDB:**
+```bash
+docker exec -i rr-mongodb mongosh rumor_radar --quiet < evaluation/check_status.js
+# أو يدوياً:
+docker exec -it rr-mongodb mongosh rumor_radar
+db.posts.countDocuments({status: "likely_rumor"})
+db.posts.find({status: "likely_rumor"}, {text: 1, rumor_prob: 1, _id: 0}).sort({rumor_prob: -1}).limit(3)
+db.posts.find({status: "known_rumor"}, {text: 1, "match.claim_id": 1, "match.similarity": 1, _id: 0}).limit(3)
+```
+
+**حدود v1 (للـ paper):** نص بس، بدون features الحساب (عدد المتابعين...) أو الانتشار (عدد الـ shares)، لأنه ArCOV19 ما فيها حسابات حقيقية. والداتا كلها COVID، فممكن الموديل ما يعمل منيح على مواضيع ثانية.
+
+---
+
 ## 5. ملخص: شو تأكدنا إنه شغّال
 
 | الإشي | شغّال؟ | الدليل |
@@ -406,8 +485,10 @@ docker exec -i rr-mongodb mongosh rumor_radar --eval 'db.settings.updateOne({_id
 | Q1 + Q2 مع بعض بيلحقوا على `100` و `300/s` | ✅ | Q1 1.6–1.8 s (trigger 2 s) |
 | Q1 + Q2 مع بعض على `1000/s` | ❌ | Q1 median 4.5 s |
 | alert عبر topic `matched` | ✅ | burst 200 → alert واحد (190 حساب) |
+| LR model على claims ما شافها | ✅ | AUC `0.713`، precision `0.77` / recall `0.29` على `0.7` |
+| `status` + `rumor_prob` بـ MongoDB | ✅ | 4 فحوصات قواعد = `0` أخطاء |
 | Latency حقيقي (مش أول batch) | ⚠️ ما انقاس صح | بـ task 12 |
-| Bloom filter، LR، dashboard | ⏳ مش مبنيين | — |
+| Bloom filter، dashboard | ⏳ مش مبنيين | — |
 
 ---
 
@@ -485,6 +566,9 @@ docker exec -i rr-mongodb mongosh rumor_radar --quiet < evaluation/check_matches
 | ليش `foreachBatch`؟ | upsert بـ `_id`، فما في تكرار بعد crash. والأخطاء بتبيّن (الـ streaming sink تبع Mongo كان يبلعها) |
 | ليش Q2 بيقرأ من `matched` مش من `posts`؟ | المطابقة غالية، فبتنعمل مرة وحدة بـ Q1. وQ2 لسا stateful وبيقرأ من Kafka. والـ key `claim_id` بيخلّي كل إشاعة على partition واحد |
 | شو بيصير إذا `matched` فيه تكرار؟ | الـ HLL ما بيتأثر (نفس الحساب)، والـ `count(*)` ممكن يزيد شوي. والـ alert مبني على الحسابات |
+| ليش قسمتي الـ train/test حسب الـ claim؟ | عشان الموديل ما يشوف نفس الإشاعة بالـ train والـ test. وبالـ stream شغلته بالضبط الإشاعات الجديدة |
+| ليش الـ threshold `0.7`؟ | الـ `likely_rumor` بيروح لمراجعة إنسان، فبدنا precision عالي (`0.77`)، حتى لو الـ recall أقل |
+| ليش ما استعملتي `model.transform` بالـ stream؟ | كان كل task يفكّ الموديل من جديد (`~0.5 s`). بعثنا الأرقام كـ broadcast، وحسبنا نفس المعادلة، وتأكدنا إنه الفرق `0` |
 | ليش كان Q2 بطيء؟ | مش من المطابقة! على Windows، كتابة ملفات الـ checkpoint كانت تاخد ~1 s بكل batch، وKafka كان يستنى 0.5 s. قسنا كل إشي لحاله، والأرقام بـ `batches.csv` |
 | الـ HLL بيعطي رقم أكبر من الـ posts؟ | آه، لأنه تقريبي. الخطأ المتوقع 1.6% (`m = 4096`) |
 | شو حدود الـ LSH؟ | Jaccard بيظلم الـ posts الطويلة. الـ posts اللي ما بتنطابق بتروح للـ LR model |
@@ -495,9 +579,9 @@ docker exec -i rr-mongodb mongosh rumor_radar --quiet < evaluation/check_matches
 
 | متى | شو |
 |---|---|
-| هلأ | push على GitHub (لما يكون الـ repo جاهز) → LR model (task 11) |
+| هلأ | push على GitHub (لما يكون الـ repo جاهز) |
 | قبل `12 Dec` | فيديو الـ progress check (≤ 3 دقايق) → Slack |
-| `13–18 Dec` | Bloom filter، LR model، evaluation (LSH/HLL/Bloom + throughput على 3 سرعات)، batch queries |
+| `13–18 Dec` | Bloom filter، evaluation (LSH/HLL/Bloom + throughput على 3 سرعات)، batch queries |
 | `18–21 Dec` | Streamlit dashboard |
 | `21–23 Dec` | Paper (ACM sigconf، 4 صفحات) + فيديو نهائي (≤ 5 دقايق) → Slack قبل `23 Dec 23:59` |
 | `26 Dec` | الـ demo المباشر |
