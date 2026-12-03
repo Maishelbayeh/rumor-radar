@@ -65,18 +65,21 @@ object ClaimMatcher {
   /** Result stored inside each post (embedded in MongoDB `posts`). */
   case class Match(claim_id: String, similarity: Double, claim_label: String)
 
-  /** What Q1 loads once at start-up.
-    * lookup: (band, key) -> claim ids that have this key in this band   (the LSH "buckets")
+  /** One Long per LSH bucket: band in the high 32 bits, band key in the low 32 bits. */
+  def bucket(band: Int, key: Int): Long = (band.toLong << 32) | (key.toLong & 0xffffffffL)
+
+  /** What Q1/Q2 load once at start-up.
+    * lookup: bucket(band, key) -> claim ids that have this key in this band   (the LSH "buckets")
     * claimSets: claim id -> (set of words, label)                      (for the exact Jaccard)
     * Both are small (6K claims), so they are BROADCAST: every executor gets one copy, and each post is matched
     * locally without any shuffle/join. */
   case class Index(model: MinHashLSHModel,
-                   lookup: Broadcast[Map[(Int, Int), Array[String]]],
+                   lookup: Broadcast[Map[Long, Array[String]]],
                    claimSets: Broadcast[Map[String, (Set[String], String)]])
 
   def buildIndex(spark: SparkSession, model: MinHashLSHModel, claims: DataFrame, bands: DataFrame): Index = {
     val lookup = bands.select("band", "key", "claim_id").collect()
-      .groupBy(r => (r.getInt(0), r.getInt(1))).map { case (k, rows) => k -> rows.map(_.getString(2)) }
+      .groupBy(r => bucket(r.getInt(0), r.getInt(1))).map { case (k, rows) => k -> rows.map(_.getString(2)) }
     val sets = claims.select("claim_id", "tokens", "label").collect()
       .map(r => r.getString(0) -> (r.getSeq[String](1).toSet, r.getString(2))).toMap
     Index(model, spark.sparkContext.broadcast(lookup), spark.sparkContext.broadcast(sets))
@@ -88,16 +91,27 @@ object ClaimMatcher {
     index
   }
 
+  /** Spark keeps a broadcast value only through a weak reference, so after a garbage collection it may be
+    * deserialized AGAIN (122K-entry map -> seconds of CPU, every batch). We keep one strong copy per JVM. */
+  private object Pinned {
+    private val values = new java.util.concurrent.ConcurrentHashMap[Long, AnyRef]()
+    def apply[T](b: Broadcast[T]): T =
+      values.computeIfAbsent(b.id, (_: Long) => b.value.asInstanceOf[AnyRef]).asInstanceOf[T]
+  }
+
   /** For one post: band keys -> candidate claims -> exact Jaccard -> best claim (or null if no candidate). */
   def bestMatchUdf(index: Index): UserDefinedFunction = {
-    val lookup = index.lookup
-    val sets = index.claimSets
+    val lookupB = index.lookup
+    val setsB = index.claimSets
     udf { (hashes: Seq[Vector], toks: Seq[String]) =>
+      val lookup = Pinned(lookupB)
+      val sets = Pinned(setsB)
       val post = toks.toSet
-      val candidates = bandKeysOf(hashes).zipWithIndex.flatMap { case (k, band) => lookup.value.getOrElse((band, k), Array.empty[String]) }.distinct
+      val candidates = bandKeysOf(hashes).zipWithIndex
+        .flatMap { case (k, band) => lookup.getOrElse(bucket(band, k), Array.empty[String]) }.distinct
       if (candidates.isEmpty) null
       else candidates.map { id =>
-        val (claim, label) = sets.value(id)
+        val (claim, label) = sets(id)
         val inter = post.count(claim.contains)
         Match(id, math.round(inter.toDouble / (post.size + claim.size - inter) * 1e4) / 1e4, label)   // |A∩B| / |A∪B|
       }.maxBy(_.similarity)
