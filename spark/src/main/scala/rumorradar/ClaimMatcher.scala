@@ -91,21 +91,13 @@ object ClaimMatcher {
     index
   }
 
-  /** Spark keeps a broadcast value only through a weak reference, so after a garbage collection it may be
-    * deserialized AGAIN (122K-entry map -> seconds of CPU, every batch). We keep one strong copy per JVM. */
-  private object Pinned {
-    private val values = new java.util.concurrent.ConcurrentHashMap[Long, AnyRef]()
-    def apply[T](b: Broadcast[T]): T =
-      values.computeIfAbsent(b.id, (_: Long) => b.value.asInstanceOf[AnyRef]).asInstanceOf[T]
-  }
-
   /** For one post: band keys -> candidate claims -> exact Jaccard -> best claim (or null if no candidate). */
   def bestMatchUdf(index: Index): UserDefinedFunction = {
     val lookupB = index.lookup
     val setsB = index.claimSets
     udf { (hashes: Seq[Vector], toks: Seq[String]) =>
-      val lookup = Pinned(lookupB)
-      val sets = Pinned(setsB)
+      val lookup = lookupB.value
+      val sets = setsB.value
       val post = toks.toSet
       val candidates = bandKeysOf(hashes).zipWithIndex
         .flatMap { case (k, band) => lookup.getOrElse(bucket(band, k), Array.empty[String]) }.distinct
