@@ -8,24 +8,24 @@
 ## 0. الخلاصة بسطرين
 
 - الداتا بتمشي **stream حقيقي**: `replayer` → `Kafka` → `Spark Q1` → `MongoDB`. وكل post بيطلع معه أقرب إشاعة مكذّبة ونسبة التشابه.
-- **Q2** (الـ windows والـ alerts) شغّال وصحيح، بس **لسا بطيء** على `300 posts/s`. هاد اللي كنا عم نفحصه لما وقفنا.
+- **Q2** (الـ windows والـ alerts) شغّال وصحيح، وصار **بيلحق** على `100` و `300 posts/s` (بالتفاصيل بالقسم 4، Task 8). على `1000/s` Q1 لسا بيتأخر لما الاثنين بنفس الـ JVM.
 
 ### وين وصلنا بالخطة
 
 | # | المهمة | الحالة |
 |---|---|---|
-| 1 | Git repo + ترتيب المجلدات | ✅ محلياً (18 commit) — ⚠️ **لسا مش على GitHub** |
+| 1 | Git repo + ترتيب المجلدات | ✅ محلياً (30 commit) — ⚠️ **لسا مش على GitHub** |
 | 2 | `docker-compose.yml` (Kafka + MongoDB) | ✅ |
 | 3 | مشروع `sbt` (Scala + Spark) | ✅ |
 | 4 | تنزيل الداتا + sample | ✅ |
 | 5 | الـ replayer بـ Python | ✅ |
 | 6 | Q1 skeleton (Kafka → console/Mongo) | ✅ |
 | 7 | MinHash LSH على claims تبعت AraFacts | ✅ |
-| 8 | Q2: windows + HLL + alerts | 🟡 شغّال وصحيح، بس بطيء. **مش معمول له commit** |
-| 9 | فيديو الـ progress check (`12 Dec`) | ⏳ كل إشي جاهز لتسجيله |
+| 8 | Q2: windows + HLL + alerts | ✅ صحيح، وبيلحق على `300/s` (بيقرأ من topic `matched`) |
+| 9 | فيديو الـ progress check (`12 Dec`) | ⏳ السيناريو انفحص، والسكريبت بـ `docs/progress_video_script.md` |
 | 10 | Bloom filter | ⏳ |
 | 11 | Logistic regression (MLlib) | ⏳ |
-| 12 | Evaluation (LSH/HLL/Bloom + throughput) | ⏳ (في `MatchBench` كبداية) |
+| 12 | Evaluation (LSH/HLL/Bloom + throughput) | 🟡 قياس الـ batches على 3 سرعات جاهز (`evaluation/bench_batches.sh`)، والباقي ⏳ |
 | 13 | Spark SQL batch queries | ⏳ |
 | 14 | Streamlit dashboard | ⏳ |
 | 15–16 | Paper + فيديو نهائي | ⏳ |
@@ -39,7 +39,7 @@
 النظام بيجاوب على 3 أسئلة:
 1. هل هاد الـ post **بيعيد** إشاعة مكذّبة قبل؟ (MinHash LSH) ✅ مبني
 2. إذا لا، هل **شكله** إشاعة جديدة؟ (Logistic Regression) ⏳ لسا
-3. أي إشاعات عم **تنتشر أسرع** هلأ؟ (Q2: windows + HyperLogLog) 🟡 مبني، بطيء
+3. أي إشاعات عم **تنتشر أسرع** هلأ؟ (Q2: windows + HyperLogLog) ✅ مبني
 
 ---
 
@@ -55,22 +55,33 @@
  ┌──────────────────────┐
  │ Kafka topic "posts"  │  6 partitions — بيحفظ الرسائل بالترتيب حتى لو Spark طافي
  └─────────┬────────────┘
-           │  (كل query بتقرأ لحالها، ولها checkpoint لحالها)
-     ┌─────┴──────────────────────────────┐
-     ▼                                    ▼
- ┌─────────────────────────┐   ┌──────────────────────────────────┐
- │ Q1Ingest (كل 2 ثانية)   │   │ Q2Windows (كل 5 ثواني) — STATEFUL │
- │ parse JSON              │   │ نفس الـ matching                  │
- │ normalize النص العربي   │   │ window 10 min / slide 1 min      │
- │ LSH match → أقرب claim  │   │ watermark 5 min                  │
- │                         │   │ count + approx_count_distinct    │
- └─────────┬───────────────┘   └────────┬─────────────┬───────────┘
-           ▼                            ▼             ▼
-   MongoDB "posts"            MongoDB "claim_windows"  Kafka "alerts"
-                                                       + MongoDB "alerts"
-           ▲
-   MongoDB "claims"  ← BuildClaimIndex (batch، مرة وحدة) بيبني الـ LSH index من AraFacts
+           ▼
+ ┌─────────────────────────┐
+ │ Q1Ingest (كل 2 ثانية)   │
+ │ parse JSON              │
+ │ normalize النص العربي   │
+ │ LSH match → أقرب claim  │
+ └───┬─────────────────┬───┘
+     ▼                 ▼  (بس الـ posts اللي انطابقت)
+ MongoDB "posts"   ┌──────────────────────────────────────┐
+     ▲             │ Kafka topic "matched"                │  3 partitions، key = claim_id
+     │             │ {post_id, claim_id, author_id,       │
+     │             │  event_time, similarity, sent_at_ms} │
+     │             └─────────┬────────────────────────────┘
+     │                       ▼
+     │             ┌──────────────────────────────────┐
+     │             │ Q2Windows (كل 5 ثواني) — STATEFUL │  ما في matching هون
+     │             │ window 10 min / slide 1 min      │
+     │             │ watermark 5 min                  │
+     │             │ count + approx_count_distinct    │
+     │             └────────┬─────────────┬───────────┘
+     │                      ▼             ▼
+     │      MongoDB "claim_windows"   Kafka "alerts" + MongoDB "alerts"
+     │
+ MongoDB "claims"  ← BuildClaimIndex (batch، مرة وحدة) بيبني الـ LSH index من AraFacts
 ```
+
+**ليش topic `matched`؟** قبل، Q1 و Q2 كانوا يطابقوا كل post، يعني الشغل بينعمل مرتين. هلأ Q1 بيطابق مرة وحدة وبيبعث النتيجة. وQ2 لسا **stateful query بتقرأ من Kafka** زي ما بيطلب الـ brief. والـ key هو `claim_id`، فكل posts نفس الإشاعة بتروح على نفس الـ partition.
 
 **شو مبني من هاد:** كل اللي بالرسمة. **شو لسا مش مبني:** Bloom filter (جوّا Q1)، الـ LR model (جوّا Q1)، الـ dashboard، الـ batch queries.
 
@@ -85,14 +96,16 @@
 | `spark/.../ArabicText.scala` | الـ normalize للنص العربي (نفس الدالة للـ posts والـ claims) |
 | `spark/.../ClaimMatcher.scala` | الـ MinHash LSH: الـ tokens، الـ bands، المطابقة |
 | `spark/.../BuildClaimIndex.scala` | batch: بيبني الـ index من AraFacts |
-| `spark/.../Common.scala` | 🟡 أشياء مشتركة: قراءة Kafka، الـ parsing، الـ listener |
-| `spark/.../Q1Ingest.scala` | streaming Q1 |
-| `spark/.../Q2Windows.scala` | 🟡 streaming Q2 (stateful) |
-| `spark/.../RunAll.scala` | 🟡 بيشغّل Q1 + Q2 مع بعض |
-| `spark/.../MatchBench.scala` | 🟡 benchmark: قديش بتكلّف كل خطوة بالمطابقة |
+| `spark/.../Common.scala` | أشياء مشتركة: قراءة Kafka (`posts` و `matched`)، الـ parsing، الـ listener، إعدادات السرعة |
+| `spark/.../Q1Ingest.scala` | streaming Q1 → MongoDB `posts` + Kafka `matched` |
+| `spark/.../Q2Windows.scala` | streaming Q2 (stateful)، بيقرأ `matched` |
+| `spark/.../RunAll.scala` | بيشغّل Q1 + Q2 مع بعض |
+| `spark/.../MatchBench.scala` | benchmark: قديش بتكلّف كل خطوة بالمطابقة |
+| `spark/.../KafkaReadBench.scala` | تشخيص: query بتقرأ Kafka بس وبتعدّ |
+| `spark/submit.sh` | بيبني الـ jar وبيشغّل أي job بـ `spark-submit` |
 | `evaluation/check_matches.js` | فحص المطابقات اللي انحفظت بـ MongoDB |
-
-🟡 = موجود على الجهاز بس **مش معمول له commit** لسا.
+| `evaluation/bench_batches.sh` | بيقيس مدة الـ batches تبعت Q1 و Q2 على سرعة معيّنة → `evaluation/results/batches.csv` |
+| `docs/progress_video_script.md` | سكريبت فيديو الـ progress check |
 
 ---
 
@@ -275,7 +288,7 @@ CLAIM (AraFacts): الصين تُعلن الحرب النووية على أمي�
 
 | إعداد | القيمة | ليش |
 |---|---|---|
-| source | Kafka `posts` مباشرة | الـ brief بيطلب query **stateful بتقرأ من Kafka** |
+| source | Kafka `matched` (Q1 بيكتبه) | الـ brief بيطلب query **stateful بتقرأ من Kafka**، والمطابقة بتنعمل مرة وحدة بس (بـ Q1) |
 | window | 10 دقايق | الـ burst بيطول دقايق |
 | slide | 1 دقيقة | رقم جديد كل دقيقة، كفاية للمحرر |
 | watermark | 5 دقايق | الـ replayer بيأخّر رسائل لحد 4 دقايق. الأقدم من 5 دقايق بترتمى، وهيك Spark بيقدر يمسح الـ windows القديمة من الذاكرة |
@@ -316,10 +329,15 @@ docker exec -i rr-mongodb mongosh rumor_radar --eval 'db.settings.updateOne({_id
 
 يعني الـ threshold الثابت لازم يتناسب مع السرعة. هاد **artifact** من إعادة تشغيل الداتا (مش مشكلة بالنظام)، وحلّه إنه الـ threshold قابل للتغيير.
 
-❌ **مشكلة 2، البطء (لسا مش محلولة):**
-على `300/s`، batches تبعت Q2 بتاخد **5–10 ثواني** (وأول batch 15–25 ثانية)، والـ trigger كل 5 ثواني، يعني Q2 **متأخر عن الـ stream**. ولما Q1 و Q2 شغّالين مع بعض، Q1 كمان صار 4–14 ثانية.
+⚠️ **ملاحظة عن التكرار بـ `matched`:** إذا Q1 أعاد batch (مثلاً بعد crash)، ممكن نفس الـ post ينبعث على `matched` مرتين.
+- الـ `accounts` (HLL) **ما بتتأثر**، لأنه نفس الحساب بينعدّ مرة وحدة
+- الـ `posts` (`count(*)`) ممكن تطلع **أعلى شوي**
+- والـ alert مبني على `accounts`، فما بيتأثر
 
-**شو فحصنا لحد هلأ:**
+✅ **مشكلة 2، البطء (انحلّت على `100` و `300/s`):**
+على `300/s`، batches تبعت Q2 كانت تاخد **5–10 ثواني** (وأول batch 15–25 ثانية)، والـ trigger كل 5 ثواني، يعني Q2 كان **متأخر عن الـ stream**. ولما Q1 و Q2 كانوا شغّالين مع بعض، Q1 كمان صار 4–14 ثانية.
+
+**شو فحصنا بالأول:**
 
 | فرضية | شو جرّبنا | النتيجة |
 |---|---|---|
@@ -328,7 +346,45 @@ docker exec -i rr-mongodb mongosh rumor_radar --eval 'db.settings.updateOne({_id
 | الـ broadcast Map بينفك من جديد كل batch | خلّيناه محفوظ بـ reference قوي بكل JVM (`Pinned`) | ❌ ما فرق |
 | المطابقة نفسها غالية | `MatchBench` على 9,414 tweet | ❌ **مش هي:** ~0.2 ms لكل post، يعني ~5,000 post/s |
 
-**شو لقينا:** بكل batch، كل task **بيضل شغّال ~2.4 ثانية، بس الـ CPU الحقيقي 0.3–0.5 ثانية**. يعني ~2 ثانية **انتظار** بكل task. أخذنا thread dumps، ولقينا الـ tasks واقفة على: قراءة Kafka من الشبكة (`Selector.select`)، الـ regex، وإنشاء loggers (`log4j StackLocator`). **لسا ما حسمنا السبب.**
+**شو لقينا بالأول:** بكل batch، كل task **بيضل شغّال ~2.4 ثانية، بس الـ CPU الحقيقي 0.3–0.5 ثانية**. يعني ~2 ثانية **انتظار** بكل task. أخذنا thread dumps، ولقينا الـ tasks واقفة على: قراءة Kafka من الشبكة (`Selector.select`)، الـ regex، وإنشاء loggers (`log4j StackLocator`).
+
+**الحل، 4 تغييرات** (`2026-12-03`):
+
+| # | التغيير | ليش | الأثر المقاس |
+|---|---|---|---|
+| 1 | topic `matched`: Q1 بيطابق، وQ2 بيقرأ النتيجة | المطابقة كانت تنعمل مرتين | Q2 صار يقرأ ~40 row بالـ batch بدل ~2000. **بس** الـ batch ضل ~5.5 s، يعني المطابقة **مش** السبب الرئيسي |
+| 2 | `FileSystemBasedCheckpointFileManager` | على Windows، كتابة ملفات الـ checkpoint بطريقة Spark العادية (`FileContext`) بطيئة كثير | `walCommit` من ~430 لـ ~20 ms، `commitOffsets` من ~460 لـ ~20 ms، `state commit` من ~1000 لـ ~25 ms، **بكل batch** |
+| 3 | `kafka.fetch.max.wait.ms = 10` (الافتراضي 500) | الـ consumer بيبعث طلب مسبق لداتا لسا ما وصلت، والـ broker بيمسكه لحد 0.5 s | query بتقرأ بس: median من 592 لـ 427 ms |
+| 4 | `spark-submit` بدل `sbt runMain` | sbt بيضيف طبقة فوق الـ JVM | Q1 و Q2 الاثنين صاروا تحت الـ trigger على `100` و `300/s` |
+
+**التشخيص (الخطوة 5، كل فحص لحاله، على `300/s`):**
+
+| فحص | شو عملنا | النتيجة |
+|---|---|---|
+| a) برا sbt | `spark-submit` + jar (`spark/submit.sh`). ملاحظة: `fork := true` كان أصلاً مفعّل | ✅ ساعد: Q1 median من 1.9 لـ 1.8 s، Q2 من 4.5 لـ 3.6 s |
+| b) `127.0.0.1` بدل `localhost` | `bootstrap=127.0.0.1:9092` | فرق صغير: 1890 → 1445 ms. بس Kafka بيرجّع `localhost` كـ advertised listener، فالاتصال الفعلي ضل على `localhost`. **ما غيّرناه** |
+| c) قراءة Kafka لحالها | `KafkaReadBench`: query بتقرأ `posts` وبتعدّ بس | ❗ **لحالها كانت 1.4–1.9 s** لـ 600 row. ومنها لقينا إنه ~0.9 s بتروح على كتابة ملفين checkpoint، فهاد جاب الحل 2 |
+| d) loggers جوّا الـ UDFs | بحثنا عن `getLogger` / `Logger` بكل الكود | ✅ ما في ولا وحدة. الـ `log4j StackLocator` اللي بالـ thread dumps جاي من جوّا Spark / `kafka-clients` |
+| e) (زيادة) checkpoint FS | 20 × create+rename بـ `FileSystem` | 17 ms للعملية، بينما Spark كان ياخد ~430 ms ← الحل 2 |
+| f) (زيادة) Spark UI REST API | مدة كل stage | الـ tasks اللي بتقرأ Kafka كانت تستنى ~0.5 s كل وحدة ← الحل 3 |
+
+**النتيجة: مدة الـ batch (median، بعد ما شلنا أول 3 batches)، Q1 + Q2 مع بعض (`RunAll`)**
+
+| السرعة | Q1 قبل | Q1 بعد | Q2 قبل | Q2 بعد | trigger (Q1 / Q2) |
+|---|---|---|---|---|---|
+| `100/s` | 2,719 ms | **1,596 ms** ✅ | 7,187 ms | **3,350 ms** ✅ | 2,000 / 5,000 ms |
+| `300/s` | 2,408 ms | **1,774 ms** ✅ | 5,410 ms | **3,642 ms** ✅ | 2,000 / 5,000 ms |
+| `1000/s` | 3,329 ms | 4,539 ms ❌ | 9,524 ms | **4,877 ms** ✅ | 2,000 / 5,000 ms |
+
+- "قبل" = commit `ab9506a` بـ `sbt`. "بعد" = الـ 4 تغييرات + `spark-submit`
+- كل الأرقام بـ `evaluation/results/batches.csv`. سكريبت القياس: `bash evaluation/bench_batches.sh LABEL RATE 90 submit`
+- **على `1000/s`، Q1 لسا مش لاحق** لما Q1 و Q2 بنفس الـ JVM. الأرقام بالجدول مش مقياس عادل، لأنه لما Q1 يتأخر الـ batch بيكبر (~6,600 row بدل 2,000). Q1 لحاله (console) كان بيلحق 1000/s بـ 1.1–1.8 s. هاد حدّ لازم ينذكر بالـ paper
+- لسا في ~1.5–2 s ثابتة بـ Q2 (الـ state update بالـ HLL: كل state row فيها 4096 register). ما كمّلنا فحصها، لأنه الـ 2 ساعات تبعت التشخيص خلصت
+
+✅ **فحص صحة بعد التغيير:** `burst 200 MIS_755` على `100/s` →
+- `200` post انطابقوا بـ MongoDB `posts`
+- Q2 عدّ `196` post و `190` حساب بالـ window
+- طلع **alert واحد بس**، وانكتب على Kafka `alerts` و MongoDB `alerts`
 
 ---
 
@@ -346,8 +402,10 @@ docker exec -i rr-mongodb mongosh rumor_radar --eval 'db.settings.updateOne({_id
 | Q1 بيلحق على `1000/s` لحاله | ✅ | batches 1.1–1.8 s (console) |
 | Q2 windows + HLL + watermark + alerts | ✅ صحيح | فوق |
 | تغيير الـ alert threshold وهو شغّال | ✅ | `50 → 150` |
-| Q2 بيلحق على `300/s` | ❌ | batches 5–10 s، والـ trigger 5 s |
-| Q1 + Q2 مع بعض بيلحقوا | ❌ | Q1 صار 4–14 s |
+| Q2 بيلحق على `300/s` | ✅ | median 3.6 s، والـ trigger 5 s |
+| Q1 + Q2 مع بعض بيلحقوا على `100` و `300/s` | ✅ | Q1 1.6–1.8 s (trigger 2 s) |
+| Q1 + Q2 مع بعض على `1000/s` | ❌ | Q1 median 4.5 s |
+| alert عبر topic `matched` | ✅ | burst 200 → alert واحد (190 حساب) |
 | Latency حقيقي (مش أول batch) | ⚠️ ما انقاس صح | بـ task 12 |
 | Bloom filter، LR، dashboard | ⏳ مش مبنيين | — |
 
@@ -360,14 +418,13 @@ docker exec -i rr-mongodb mongosh rumor_radar --eval 'db.settings.updateOne({_id
    git remote add origin https://github.com/<username>/rumor-radar.git
    git push -u origin main
    ```
-2. **شغل Q2 مش معمول له commit.** الملفات: `Common.scala`، `Q2Windows.scala`، `RunAll.scala`، `MatchBench.scala`، وتعديلات على `Q1Ingest.scala`، `ClaimMatcher.scala`، `replayer.py`. هي شغّالة وانفحصت (صحة)، بس وقفت قبل الـ commit لأني كنت بنص فحص البطء.
-   - `Pinned` (بـ `ClaimMatcher`) ما ساعد، ولازم نقرر: بنشيله ولا بنخليه
-3. **بطء Q2.** الخطوات الجاية للفحص:
-   - نقيس قراءة Kafka **لحالها** (بدون matching ولا aggregation)
-   - نجرّب `kafka` على `127.0.0.1` بدل `localhost`
-   - نشوف مين عم يعمل loggers جديدة بكل row
-   - إذا ما نفع: Q1 بيكتب الـ matches على topic جديد، وQ2 بيقرأ منه، وهيك المطابقة بتنعمل **مرة وحدة** بدل مرتين
-4. **أول batch دايماً بطيء (10–25 s)** بسبب الـ JVM warm-up، فلازم نتجاهله بقياسات الـ latency.
+2. ~~شغل Q2 مش معمول له commit~~ ✅ انعمل (`3498505`)، وانشال `Pinned` (`ab9506a`).
+3. ~~بطء Q2~~ ✅ انحلّ على `100` و `300/s` (القسم 4، Task 8). **ضايل:** Q1 + Q2 على `1000/s` بنفس الـ JVM.
+4. **أول batch دايماً بطيء (10–25 s)** بسبب الـ JVM warm-up، فلازم نتجاهله بقياسات الـ latency (السكريبت بيشيل أول 3).
+5. **قرار تصميم للـ Bloom filter (task 10، لسا ما انبنى):**
+   - الـ key: إمّا `post_id`، وهيك بنرمي الرسالة اللي وصلت مرتين (duplicate delivery)
+   - أو `hash(author_id + normalized text)`، وهيك بنرمي نفس الحساب لما يبعث نفس النص كذا مرة (spam)
+   - **ممنوع** نرمي shares من **حسابات مختلفة**، لأنه هاد بالضبط اللي Q2 بيعدّه كانتشار. مثال: 200 حساب نشروا نفس الإشاعة = انتشار حقيقي، مش تكرار
 
 ---
 
@@ -385,14 +442,14 @@ docker logs rr-kafka-init                       # لازم يطلع PartitionCou
 python -m venv .venv
 .venv/Scripts/pip install -r producer/requirements.txt
 
-# 4) الـ LSH index (مرة وحدة، ~25 ثانية)
-cd spark
-sbt "runMain rumorradar.BuildClaimIndex"         # لازم: self-match: 6222 / 6222
+# 4) الـ jar + الـ LSH index (مرة وحدة، ~25 ثانية)
+export SPARK_HOME="D:/spark-env/spark-3.4.1-bin-hadoop3"
+bash spark/submit.sh build                        # بعد كل تعديل بالكود
+bash spark/submit.sh rumorradar.BuildClaimIndex   # لازم: self-match: 6222 / 6222
 
 # 5) الـ stream (terminal 1)
-sbt "runMain rumorradar.Q1Ingest sink=console"   # أو sink=mongo
-#    أو Q2 لحاله:     sbt "runMain rumorradar.Q2Windows alertAccounts=50"
-#    أو الاثنين:      sbt "runMain rumorradar.RunAll"
+bash spark/submit.sh rumorradar.RunAll alertAccounts=50       # Q1 + Q2 مع بعض
+#    أو Q1 لحاله على الشاشة:  bash spark/submit.sh rumorradar.Q1Ingest sink=console
 
 # 6) السيرفر (terminal 2، من مجلد الـ repo)
 .venv/Scripts/python producer/replayer.py --rate 100 --interval 2
@@ -405,7 +462,7 @@ docker exec -i rr-mongodb mongosh rumor_radar --quiet < evaluation/check_matches
 ⚠️ إذا الـ replayer طبع `Connect to ... failed`: Docker Desktop طافي. شغّليه وبعدين `docker compose up -d`.
 
 ### فيديو الـ progress check (`12 Dec`، ≤ 3 دقايق)
-المطلوب: "records ماشية من Kafka لـ Spark streaming query شغّالة". جاهز هلأ:
+المطلوب: "records ماشية من Kafka لـ Spark streaming query شغّالة". انفحص من جديد `2026-12-03`، والسكريبت دقيقة بدقيقة بـ `docs/progress_video_script.md`. بالمختصر:
 1. terminal 1: `sbt "runMain rumorradar.Q1Ingest sink=console"`
 2. terminal 2: `replayer.py --rate 100 --interval 2`. فرجي `tick: sent 200 posts` و `batch ... rows 200` جنب بعض
 3. اكتبي `rate 1000`، والـ batch بيصير `2000` row
@@ -426,6 +483,9 @@ docker exec -i rr-mongodb mongosh rumor_radar --quiet < evaluation/check_matches
 | ليش update mode؟ | الـ dashboard بده الرقم الحالي للـ window المفتوحة |
 | ليش watermark 5 دقايق؟ | الرسائل بتتأخر لحد 4 دقايق. أكثر من 5 بنرميها، وهيك الـ state ما بيكبر للأبد |
 | ليش `foreachBatch`؟ | upsert بـ `_id`، فما في تكرار بعد crash. والأخطاء بتبيّن (الـ streaming sink تبع Mongo كان يبلعها) |
+| ليش Q2 بيقرأ من `matched` مش من `posts`؟ | المطابقة غالية، فبتنعمل مرة وحدة بـ Q1. وQ2 لسا stateful وبيقرأ من Kafka. والـ key `claim_id` بيخلّي كل إشاعة على partition واحد |
+| شو بيصير إذا `matched` فيه تكرار؟ | الـ HLL ما بيتأثر (نفس الحساب)، والـ `count(*)` ممكن يزيد شوي. والـ alert مبني على الحسابات |
+| ليش كان Q2 بطيء؟ | مش من المطابقة! على Windows، كتابة ملفات الـ checkpoint كانت تاخد ~1 s بكل batch، وKafka كان يستنى 0.5 s. قسنا كل إشي لحاله، والأرقام بـ `batches.csv` |
 | الـ HLL بيعطي رقم أكبر من الـ posts؟ | آه، لأنه تقريبي. الخطأ المتوقع 1.6% (`m = 4096`) |
 | شو حدود الـ LSH؟ | Jaccard بيظلم الـ posts الطويلة. الـ posts اللي ما بتنطابق بتروح للـ LR model |
 
@@ -435,7 +495,7 @@ docker exec -i rr-mongodb mongosh rumor_radar --quiet < evaluation/check_matches
 
 | متى | شو |
 |---|---|
-| هلأ | نحل بطء Q2 → commit لشغل Q2 → push على GitHub |
+| هلأ | push على GitHub (لما يكون الـ repo جاهز) → LR model (task 11) |
 | قبل `12 Dec` | فيديو الـ progress check (≤ 3 دقايق) → Slack |
 | `13–18 Dec` | Bloom filter، LR model، evaluation (LSH/HLL/Bloom + throughput على 3 سرعات)، batch queries |
 | `18–21 Dec` | Streamlit dashboard |
