@@ -43,8 +43,11 @@ services:
         K=/opt/kafka/bin/kafka-topics.sh
         # posts: 6 partitions, producer uses key = author_id
         $$K --bootstrap-server kafka:19092 --create --if-not-exists --topic posts  --partitions 6 --replication-factor 1
+        # matched: Q1 -> Q2, only posts that matched a known claim; key = claim_id (one claim stays in one partition)
+        $$K --bootstrap-server kafka:19092 --create --if-not-exists --topic matched --partitions 3 --replication-factor 1
         $$K --bootstrap-server kafka:19092 --create --if-not-exists --topic alerts --partitions 1 --replication-factor 1
         $$K --bootstrap-server kafka:19092 --describe --topic posts
+        $$K --bootstrap-server kafka:19092 --describe --topic matched
     restart: "no"
 
   mongodb:
