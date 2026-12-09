@@ -32,5 +32,23 @@ for id in $(tail -n +2 "$RAW_DIR/arcov19_rumors/claims.tsv" | cut -f1 | tr -d '\
   sleep 0.3
 done
 
+# Propagation networks (spread features for the rumor model): per claim, blocks of
+#   ##<source tweet id>##  then one retweet id (or reply-thread tweet id) per line.
+# Note: the folder name is spelled "propogation" in the dataset repo.
+# ~270 small files: one sparse git clone of only this folder (per-file downloads hit GitLab's HTTP 429 limit).
+# Some claims have no retweets / replies, so expect ~134 and ~132 files, not 138.
+PN="ArCOV19-Rumors/claim_verification/propogation_networks"
+echo "==> ArCOV19-Rumors: propagation networks (retweets + replies)"
+if [ ! -s "$RAW_DIR/arcov19_rumors/retweets/claim001.txt" ]; then
+  TMP="$(mktemp -d)"
+  git clone -q --depth 1 --filter=blob:none --sparse https://gitlab.com/bigirqu/ArCOV-19.git "$TMP/repo"
+  git -C "$TMP/repo" sparse-checkout set "$PN"
+  for kind in retweets replies; do
+    mkdir -p "$RAW_DIR/arcov19_rumors/$kind"
+    for f in "$TMP/repo/$PN/$kind"/claim*; do cp "$f" "$RAW_DIR/arcov19_rumors/$kind/$(basename "$f").txt"; done
+  done
+  rm -rf "$TMP"
+fi
+
 echo "==> Done. Files in: $RAW_DIR"
 find "$RAW_DIR" -type f | wc -l | xargs echo "files downloaded:"
