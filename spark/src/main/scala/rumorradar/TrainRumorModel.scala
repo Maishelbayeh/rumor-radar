@@ -20,6 +20,9 @@ import org.apache.spark.sql.functions._
   *
   * Run (from repo root):  bash spark/submit.sh rumorradar.TrainRumorModel
   * Options: trainClaims=100  seed=2026  negatives=all|true  regParam=0.01  save=true
+  *          features=text|spread|both   spreadHours=1   (spread = SpreadFeatures: retweets / replies in the first hours)
+  *          Only features=text is saved for Q1 (the streaming scorer knows the text features only).
+  *          charN=0|3|4  add character n-grams of every word to the text tokens (RumorModel.CharN)
   * Output: models/rumor_lr (PipelineModel) + precision / recall / F1 on the test claims.
   */
 object TrainRumorModel {
@@ -33,9 +36,14 @@ object TrainRumorModel {
     val all = spark.read.option("header", "true").option("sep", "\t").option("multiLine", "true").option("escape", "\"")
       .csv("data/raw/arcov19_rumors/relevant_tweets/*.txt")
       .withColumn("claim_id", regexp_extract(input_file_name(), "claim(\\d+)\\.txt", 1))
-      .select(col("claim_id"), col("tweetText").as("text"), col("label").as("tweet_label"))
+      .select(col("claim_id"), col("tweetID").as("tweet_id"), col("tweetText").as("text"), col("label").as("tweet_label"))
       .where(col("text").isNotNull && col("tweet_label").isin("True", "False", "Other"))
-    val data = (if (opt.getOrElse("negatives", "all") == "true") all.where(col("tweet_label") =!= "Other") else all)
+    val features = opt.getOrElse("features", "text")
+    RumorModel.CharN = opt.getOrElse("charN", "0").toInt          // 0 = words only; 3 = words + character 3-grams
+    val withSpread =
+      if (features == "text") all
+      else SpreadFeatures.add(all, SpreadFeatures.load(spark, opt.getOrElse("spreadHours", "1").toDouble))
+    val data = (if (opt.getOrElse("negatives", "all") == "true") withSpread.where(col("tweet_label") =!= "Other") else withSpread)
       .withColumn("label", when(col("tweet_label") === "False", 1.0).otherwise(0.0))
       .withColumn("text_norm", ArabicText.normalize(col("text")))
       .withColumn("rid", monotonically_increasing_id())             // row id, to compare two scorings row by row
@@ -55,17 +63,25 @@ object TrainRumorModel {
     println(f">>> claims: ${trainSet.size} train, ${claimIds.length - trainSet.size} test | tweets: ${train.count()} train " +
       f"(${counts.getOrElse(1.0, 0L)} rumor), ${test.count()} test (${test.where(col("label") === 1.0).count()} rumor) | rumor weight $posWeight%.2f")
 
-    // 3) pipeline: words -> TF -> IDF, + cues -> one vector -> logistic regression
+    // 3) pipeline: words -> TF -> IDF, + cues (+ spread) -> one vector -> logistic regression
+    val textCols = Seq("rm_tfidf", "rm_urgency", "rm_has_link", "rm_excl")
+    val inputCols = features match {
+      case "text"   => textCols
+      case "spread" => SpreadFeatures.Cols
+      case "both"   => textCols ++ SpreadFeatures.Cols
+      case other    => sys.error(s"features=$other: use text, spread or both")
+    }
+    println(s">>> features=$features -> ${inputCols.mkString(", ")}")
     val pipeline = new Pipeline().setStages(Array(
       new HashingTF().setInputCol("rm_tokens").setOutputCol("rm_tf").setNumFeatures(1 << 16),
       new IDF().setInputCol("rm_tf").setOutputCol("rm_tfidf").setMinDocFreq(2),
-      new VectorAssembler().setInputCols(Array("rm_tfidf", "rm_urgency", "rm_has_link", "rm_excl")).setOutputCol("rm_features"),
+      new VectorAssembler().setInputCols(inputCols.toArray).setOutputCol("rm_features"),
       new LogisticRegression().setFeaturesCol("rm_features").setLabelCol("label").setWeightCol("weight")
         .setRegParam(opt.getOrElse("regParam", "0.01").toDouble).setMaxIter(100)))
     val t0 = System.nanoTime()
     val model = pipeline.fit(train)
     println(f">>> trained in ${(System.nanoTime() - t0) / 1e9}%.1f s")
-    if (opt.getOrElse("save", "true") == "true") {          // save=false: only compare settings, keep the saved model
+    if (opt.getOrElse("save", "true") == "true" && features == "text") {          // save=false: only compare settings, keep the saved model
       model.write.overwrite().save(RumorModel.ModelPath)
       println(s">>> saved ${RumorModel.ModelPath}")
     }
@@ -76,12 +92,14 @@ object TrainRumorModel {
     println(f">>> test ROC AUC $auc%.3f   (0.5 = random guess)")
     Seq(0.5, 0.7).foreach(th => report(scored, th))
 
+    if (features == "text") {
     // Q1 scores with RumorModel.scorer (broadcast weights + our own sigmoid). It must give the SAME numbers.
     val testRaw = data.where(!isTrain)
     val viaPipeline = RumorModel.score(testRaw, model).select(col("rid"), col("rumor_prob").as("p1"))
     val viaScorer = RumorModel.scorer(spark, model)(testRaw).select(col("rid"), col("rumor_prob").as("p2"))
     val maxDiff = viaPipeline.join(viaScorer, "rid").agg(max(abs(col("p1") - col("p2")))).head().getDouble(0)
     println(f">>> scorer used by Q1 vs PipelineModel.transform: max |difference| = $maxDiff%.6f over ${testRaw.count()} tweets")
+    }
     println(">>> highest-probability test tweets:")
     scored.orderBy(desc("p")).select(col("claim_id"), col("tweet_label"), round(col("p"), 3).as("rumor_prob"),
       substring(col("text_norm"), 1, 70).as("text_norm")).show(8, truncate = false)
