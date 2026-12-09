@@ -14,7 +14,7 @@
 
 | # | المهمة | الحالة |
 |---|---|---|
-| 1 | Git repo + ترتيب المجلدات | ✅ محلياً (30 commit) — ⚠️ **لسا مش على GitHub** |
+| 1 | Git repo + ترتيب المجلدات | ✅ على GitHub: https://github.com/Maishelbayeh/rumor-radar (public) |
 | 2 | `docker-compose.yml` (Kafka + MongoDB) | ✅ |
 | 3 | مشروع `sbt` (Scala + Spark) | ✅ |
 | 4 | تنزيل الداتا + sample | ✅ |
