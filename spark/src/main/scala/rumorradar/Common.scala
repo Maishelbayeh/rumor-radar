@@ -17,9 +17,13 @@ object Common {
       .appName(name)
       .master("local[*]")
       .config("spark.sql.session.timeZone", "UTC")
+      // Local mode: bind the driver to the loopback address. Otherwise Spark uses the machine's network address,
+      // and after a network change (other Wi-Fi, VPN) it can fail to start ("BlockManagerId ... is null").
+      .config("spark.driver.bindAddress", "127.0.0.1")
+      .config("spark.driver.host", "127.0.0.1")
       .config("spark.sql.shuffle.partitions", opt.getOrElse("partitions", "2"))  // Q2 state is small; each state partition = files per batch
       // Checkpoint + state files through the Hadoop FileSystem API instead of the default FileContext API.
-      // Measured on Windows (KafkaReadBench): walCommit ~430 ms -> ~20 ms, commitOffsets ~460 ms -> ~20 ms per batch.
+      // Measured on Windows: walCommit ~430 ms -> ~20 ms, commitOffsets ~460 ms -> ~20 ms per batch.
       // Safe for a local disk (atomic rename); the FileContext default matters only for HDFS-like stores.
       .config("spark.sql.streaming.checkpointFileManagerClass",
         "org.apache.spark.sql.execution.streaming.FileSystemBasedCheckpointFileManager")
@@ -65,7 +69,7 @@ object Common {
       .option("startingOffsets", opt.getOrElse("startingOffsets", "latest"))  // latest = only messages sent after start
       .option("failOnDataLoss", "false")
       // Kafka's default fetch.max.wait.ms = 500: a fetch sent ahead for data that is not there yet can hold the next
-      // task up to 0.5 s. Measured (KafkaReadBench, 300/s): read-only batch median 592 ms -> 427 ms with 10 ms.
+      // task up to 0.5 s. Measured at 300 posts/s on a read-only query: batch median 592 ms -> 427 ms with 10 ms.
       .option("kafka.fetch.max.wait.ms", "10")
       .options(opt.filter { case (k, _) => k.startsWith("kafka.") && k != "kafka.bootstrap.servers" })  // e.g. kafka.fetch.max.wait.ms=10
       .load()

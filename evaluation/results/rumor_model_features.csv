@@ -1,5 +1,5 @@
 # Rumor model feature comparison, 2026-12-09. Same split: 100 train claims / 38 test claims (seed 2026), 1160 test tweets (506 rumor).
-# Command: bash spark/submit.sh rumorradar.TrainRumorModel features=<f> charN=<n> save=false
+# Command: bash spark/submit.sh rumorradar.TrainRumorModel features=<f> save=false. The charN rows (character n-grams) come from an option removed after this test (commit 5b66774).
 features,charN,auc,p_at_0.5,r_at_0.5,f1_at_0.5,p_at_0.7,r_at_0.7,f1_at_0.7
 text,0,0.713,0.749,0.419,0.537,0.771,0.287,0.418
 spread,0,0.521,0.447,0.706,0.548,0.000,0.000,0.000
