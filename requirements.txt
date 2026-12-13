@@ -1,0 +1,8 @@
+# Python side of Rumor Radar: replayer (producer/), dashboard (dashboard/), figures (evaluation/)
+# Install:  python -m venv .venv  &&  .venv/Scripts/python -m pip install -r requirements.txt
+confluent-kafka==2.16.2   # replayer + dashboard publish to Kafka
+pymongo==4.20.2           # dashboard reads MongoDB
+streamlit==1.68.0         # dashboard
+altair==6.4.0             # dashboard charts
+pandas==3.1.2             # dashboard tables + figures
+matplotlib==3.11.2        # evaluation/plot_figures.py
