@@ -13,7 +13,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"; cd "$REPO"
 mkdir -p evaluation/results
 LOG="evaluation/results/batches_${LABEL}_${RATE}.log"
 
-rm -rf checkpoints/q1-mongo checkpoints/q2 checkpoints/q2-matched   # fresh start at the latest offsets
+rm -rf checkpoints   # fresh start at the latest offsets
 if [ "$RUNNER" = "submit" ]; then
   bash spark/submit.sh rumorradar.RunAll seconds="$SECONDS_RUN" alertAccounts=100000 > "$LOG" 2>&1 &
 else
@@ -26,7 +26,7 @@ until [ "$(grep -c 'stream started' "$LOG" || true)" -ge 2 ]; do
   kill -0 $SPARK_PID 2>/dev/null || { echo "Spark exited early, see $LOG"; exit 1; }
   sleep 1
 done
-.venv/Scripts/python producer/replayer.py --rate "$RATE" --duration "$((SECONDS_RUN - 5))" > "$LOG.replayer" 2>&1
+.venv/Scripts/python producer/replayer.py --rate "$RATE" --duration "$((SECONDS_RUN - 5))" --seed 42 > "$LOG.replayer" 2>&1
 wait $SPARK_PID || true
 
 .venv/Scripts/python evaluation/summarize_batches.py "$LOG" "$LABEL" "$RATE"

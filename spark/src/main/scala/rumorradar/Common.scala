@@ -30,6 +30,12 @@ object Common {
     spark
   }
 
+  /** Keep the running streaming queries alive: `seconds` from the command line, or forever if 0 / missing. */
+  def runFor(spark: SparkSession, opt: Map[String, String]): Unit = {
+    val seconds = opt.getOrElse("seconds", "0").toLong
+    if (seconds > 0) spark.streams.awaitAnyTermination(seconds * 1000) else spark.streams.awaitAnyTermination()
+  }
+
   def mongoUri(opt: Map[String, String]): String = opt.getOrElse("mongo", "mongodb://localhost:27018")
   def bootstrap(opt: Map[String, String]): String = opt.getOrElse("bootstrap", "localhost:9092")
 

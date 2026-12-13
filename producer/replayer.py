@@ -102,6 +102,11 @@ def iso_utc(ts):
 
 class Replayer:
     def __init__(self, args):
+        # A new seed every run: with a fixed seed a second run would send the SAME (account, text) pairs again,
+        # and Q1's Bloom filter (which remembers all runs) would rightly call them reposts. Pass --seed for benchmarks.
+        if args.seed is None:
+            args.seed = random.SystemRandom().randrange(1, 10**9)
+        print(f"seed {args.seed}")
         self.rng = random.Random(args.seed)
         self.topic = args.topic
         self.rate = args.rate
@@ -302,7 +307,7 @@ def main():
     ap.add_argument("--late-frac", type=float, default=0.05)
     ap.add_argument("--late-max", type=float, default=240, help="max lateness of late posts, seconds")
     ap.add_argument("--duration", type=float, default=None, help="stop after N seconds (for benchmarks)")
-    ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--seed", type=int, default=None, help="random seed (default: new every run)")
     ap.add_argument("--data-dir", default=os.path.join(REPO, "data"))
     ap.add_argument("--control-file", default=os.path.join(REPO, "producer", "control.txt"))
     args = ap.parse_args()
