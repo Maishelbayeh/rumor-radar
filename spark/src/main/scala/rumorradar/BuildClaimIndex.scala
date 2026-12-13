@@ -1,11 +1,10 @@
 package rumorradar
 
-import org.apache.spark.sql.SparkSession
 import org.apache.spark.sql.functions._
 
 /** Batch job (run once, before Q1): AraFacts claims -> MinHash LSH index + MongoDB `claims`.
   *
-  * Run (from spark/):  sbt "runMain rumorradar.BuildClaimIndex"
+  * Run:  bash spark/submit.sh rumorradar.BuildClaimIndex
   * Options: csv=data/raw/arafacts/AraFacts.csv  mongo=mongodb://localhost:27018
   * Output:  models/minhash_lsh, models/claim_index, models/claim_bands, MongoDB rumor_radar.claims
   */
@@ -13,15 +12,10 @@ object BuildClaimIndex {
   import ClaimMatcher._
 
   def main(args: Array[String]): Unit = {
-    val opt = args.map(_.split("=", 2)).collect { case Array(k, v) => k -> v }.toMap
+    val opt = Common.parseArgs(args)
     val csvPath  = opt.getOrElse("csv", "data/raw/arafacts/AraFacts.csv")
-    val mongoUri = opt.getOrElse("mongo", "mongodb://localhost:27018")
-
-    val spark = SparkSession.builder().appName("RumorRadar-BuildClaimIndex").master("local[*]")
-      .config("spark.sql.session.timeZone", "UTC")
-      .config("spark.sql.shuffle.partitions", "8")      // small data: 8 partitions, not the default 200
-      .getOrCreate()
-    spark.sparkContext.setLogLevel("WARN")
+    val mongoUri = Common.mongoUri(opt)
+    val spark = Common.session("RumorRadar-BuildClaimIndex", opt + ("partitions" -> "8"))
     val t0 = System.nanoTime()
 
     // 1) Read + clean the claims (Spark SQL / DataFrames)
@@ -61,7 +55,7 @@ object BuildClaimIndex {
         col("source_url"), col("date"), col("category"))
       .write.format("mongodb").mode("overwrite")
       .option("spark.mongodb.connection.uri", mongoUri)
-      .option("spark.mongodb.database", "rumor_radar")
+      .option("spark.mongodb.database", MongoSide.Database)
       .option("spark.mongodb.collection", "claims")
       .save()
     println(f">>> index built + saved in ${(System.nanoTime() - t0) / 1e9}%.1f s")

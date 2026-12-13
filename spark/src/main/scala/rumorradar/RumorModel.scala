@@ -25,24 +25,9 @@ object RumorModel {
   val UrgencyWords: Seq[String] = Seq(
     "عاجل", "انشروا", "انشر", "انشري", "شاركوا", "شارك", "حصري", "خطير", "تحذير", "احذروا", "انتبهوا", "سارعوا", "فورا")
 
-  /** Character n-grams of every word, e.g. n=3: "كورونا" -> "_كو", "كور", "ورو", "رون", "ونا", "نا_".
-    * "والكورونا", "بالكورونا" and "كورونا" are different words but share most of their n-grams,
-    * so the model can learn from Arabic words with prefixes (و، ب، ال) as one. 0 = off. */
-  var CharN: Int = 0
-
-  private def charGrams(textNorm: Column, n: Int): Column = {
-    val words = filter(split(textNorm, " "), (w: Column) => length(w) > 0)
-    flatten(transform(words, (w: Column) => {
-      val p = concat(lit("_"), w, lit("_"))
-      // "#" in front, so an n-gram never equals a word token
-      transform(sequence(lit(1), greatest(length(p) - n + 1, lit(1))), (i: Column) => concat(lit("#"), p.substr(i, lit(n))))
-    }))
-  }
-
   def prepare(df: DataFrame): DataFrame = {
     val words = split(col("text_norm"), " ")
-    val wordTokens = ClaimMatcher.tokens(col("text_norm"))
-    df.withColumn("rm_tokens", if (CharN > 0) concat(wordTokens, charGrams(col("text_norm"), CharN)) else wordTokens)
+    df.withColumn("rm_tokens", ClaimMatcher.tokens(col("text_norm")))
       .withColumn("rm_urgency", size(filter(words, (w: Column) => w.isin(UrgencyWords: _*))).cast("double"))
       .withColumn("rm_has_link", when(col("text").rlike("(?i)(https?://|www\\.|t\\.co/)"), 1.0).otherwise(0.0))
       .withColumn("rm_excl", least((length(col("text")) - length(regexp_replace(col("text"), "!", ""))).cast("double"), lit(5.0)))

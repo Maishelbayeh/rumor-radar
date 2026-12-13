@@ -22,7 +22,6 @@ import org.apache.spark.sql.functions._
   * Options: trainClaims=100  seed=2026  negatives=all|true  regParam=0.01  save=true
   *          features=text|spread|both   spreadHours=1   (spread = SpreadFeatures: retweets / replies in the first hours)
   *          Only features=text is saved for Q1 (the streaming scorer knows the text features only).
-  *          charN=0|3|4  add character n-grams of every word to the text tokens (RumorModel.CharN)
   * Output: models/rumor_lr (PipelineModel) + precision / recall / F1 on the test claims.
   */
 object TrainRumorModel {
@@ -39,7 +38,6 @@ object TrainRumorModel {
       .select(col("claim_id"), col("tweetID").as("tweet_id"), col("tweetText").as("text"), col("label").as("tweet_label"))
       .where(col("text").isNotNull && col("tweet_label").isin("True", "False", "Other"))
     val features = opt.getOrElse("features", "text")
-    RumorModel.CharN = opt.getOrElse("charN", "0").toInt          // 0 = words only; 3 = words + character 3-grams
     val withSpread =
       if (features == "text") all
       else SpreadFeatures.add(all, SpreadFeatures.load(spark, opt.getOrElse("spreadHours", "1").toDouble))
