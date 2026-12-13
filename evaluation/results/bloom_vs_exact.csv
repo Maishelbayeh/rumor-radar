@@ -1,0 +1,4 @@
+n,target_fpr,m_bits_formula,k,m_bits_spark,false_positives,measured_fpr,false_negatives,exact_false_positives,bloom_bytes,exact_bytes,bloom_put_ms,bloom_query_ms,exact_put_ms,exact_query_ms
+1000000,0.001,14377588,10,14377600,1025,0.001025,0,0,1797200,60061864,143.9,73.3,89.6,101.7
+1000000,0.01,9585059,7,9585088,10037,0.010037,0,0,1198136,60061864,118.2,69.2,150.3,142.1
+1000000,0.05,6235225,4,6235264,50045,0.050045,0,0,779408,60061864,110.5,61.5,184.2,104.8

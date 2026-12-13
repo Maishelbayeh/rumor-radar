@@ -1,0 +1,3 @@
+method,pairs_compared,seconds,posts_per_second,memory_bytes
+exact,63128412,5.81,1745,6630496
+lsh,2139,1.30,7805,27558312

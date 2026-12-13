@@ -1,0 +1,4 @@
+subset,posts,exact_matches,lsh_found,recall,precision,same_claim,avg_candidates,claims
+all,10146,1201,1171,0.9750,1.0000,1169,0.21,6222
+tweets,9146,203,182,0.8966,1.0000,182,0.11,6222
+reworded,1000,998,989,0.9910,1.0000,987,1.17,6222
