@@ -1,6 +1,5 @@
-# PROVISIONAL 2026-12-20: measured with the laptop on battery (CPU at ~55% speed, ~1.5 GB free RAM). Run again: bash spark/submit.sh rumorradar.EvaluateModel part=cost
 steps,posts,rounds,median_ms,p90_ms
-normalize,2000,20,200.9,383.7
-lsh,2000,20,1690.9,2443.8
-lsh+model,2000,20,2001.0,2752.3
-lsh+model_slow,2000,20,4649.6,6443.3
+normalize,2000,20,19.5,26.5
+lsh,2000,20,107.2,136.9
+lsh+model,2000,20,147.5,183.6
+lsh+model_slow,2000,20,365.1,417.7

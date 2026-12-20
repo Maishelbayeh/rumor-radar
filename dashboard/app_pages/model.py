@@ -70,9 +70,9 @@ with right:
 **Four decisions keep it out of the way**
 
 1. Training runs offline. The stream only loads finished weights.
-2. The model is the last step: reposts never reach it, and known rumors do not need it.
+2. Reposts leave before it, and its answer is only used when no checked claim matched.
 3. The weights are broadcast once to every core. Scoring is one lookup and one sum per word.
-4. Q2 reads its own Kafka topic, so counting and alerts never wait for the model.""")
+4. Q2 is a separate query with its own Kafka topic, so counting accounts never runs the model.""")
 
 
 @st.fragment(run_every=3)

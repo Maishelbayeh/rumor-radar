@@ -13,7 +13,7 @@ PARTS = {
     "kposts": ("Kafka topic `posts`", "Holds every post until Spark reads it. 6 partitions, key = `author_id`.",
                "If Spark stops, posts wait here. The key keeps each account's posts in order, and thousands of accounts spread the load over the 6 partitions."),
     "q1": ("Spark Q1: decide", "Takes the new posts every 2 seconds and gives each one a status: known rumor, verified true, needs review, repost or no signal.",
-           "The cheapest check runs first. Each step only sees the posts the step before could not settle."),
+           "The cheap checks run first. Reposts leave before the expensive steps."),
     "clean": ("Clean Arabic", "Same spelling for أ إ آ, ة and ى; removes marks, links, mentions and emoji.",
               "Without it, two spellings of one word count as two different words and the match is lost."),
     "bloom": ("Bloom filter", "Same account and same text as before? Then it is a repost and skips the rest.",

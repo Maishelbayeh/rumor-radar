@@ -51,9 +51,8 @@ def fill(kind):
         words = doc["claim"].split()
         del words[random.randrange(len(words))]
         st.session_state.post_text = random.choice(["عاجل: ", "انتشر خبر أن ", "يقولون إن "]) + " ".join(words) + " انشروها"
-    elif kind == "new":                                  # a post the model flagged and LSH did not
-        doc = next(rr.coll("posts").aggregate([{"$match": {"status": "likely_rumor", "rumor_prob": {"$gte": 0.85}}}, {"$sample": {"size": 1}}]), None)
-        st.session_state.post_text = doc["text"] if doc else "عاجل انشروا قبل الحذف شرب الماء الساخن مع الليمون يقتل فيروس كورونا"
+    elif kind == "new":                                  # written for the demo: in no archive, but written like a rumor
+        st.session_state.post_text = "عاجل انشروا: طبيب صيني يؤكد أن شرب الثوم المغلي يقتل فيروس كورونا خلال ساعات"
     else:
         st.session_state.post_text = "أجواء جميلة اليوم في نابلس، رحنا على السوق واشترينا كنافة للعيلة"
 

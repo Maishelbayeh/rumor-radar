@@ -12,6 +12,9 @@ db = db.getSiblingDB("rumor_radar");
 //   alerts         one document per alert (claim, window, accounts)
 //   q1_batches, q2_batches   one metrics document per micro-batch (throughput, latency)
 //   insights       results of the Spark SQL batch job (BatchAnalytics), one document per question
+//   runs           one document per live run. A run rN has its OWN posts_rN, claim_windows_rN, alerts_rN, q1_batches_rN,
+//                  q2_batches_rN, insights_rN; Spark creates them with the same indexes (Runs.scala)
+//   model_words    weight of every word in the rumor model (EvaluateModel), for the explanation in the dashboard
 //   settings       thresholds the dashboard changes while the stream runs
 ["claims", "posts", "claim_windows", "alerts", "q1_batches", "q2_batches", "insights", "settings"].forEach(function (c) {
   if (!db.getCollectionNames().includes(c)) db.createCollection(c);

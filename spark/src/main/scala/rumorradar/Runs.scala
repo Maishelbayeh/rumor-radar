@@ -40,6 +40,10 @@ object Runs {
     c("alerts").createIndex(Indexes.descending("alerted_at"))
     c("q1_batches").createIndex(Indexes.descending("at"))
     c("q2_batches").createIndex(Indexes.descending("at"))
+    // a run whose Spark was killed could not end itself: close it at its last heartbeat
+    MongoSide.collection(uri, "runs").find(new Document("status", "running")).forEach { (r: Document) =>
+      set(uri, r.getString("_id"), "status" -> "ended", "ended_at" -> r.getDate("heartbeat_at"))
+    }
     val now = new Date()
     MongoSide.collection(uri, "runs").replaceOne(new Document("_id", id),
       new Document("_id", id).append("number", number).append("started_at", now).append("heartbeat_at", now)

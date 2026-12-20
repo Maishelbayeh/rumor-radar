@@ -26,10 +26,11 @@ Repository: <https://github.com/Maishelbayeh/rumor-radar>
    - **MinHash LSH:** بيدوّر على أقرب إشاعة مكذّبة من بين `6,222` إشاعة، **من غير** ما يقارن مع كلهم.
    - إذا التشابه `≥ 0.5`، القرار **`known_rumor`**، مع رابط التكذيب.
    - إذا ما في تشابه، **موديل logistic regression** بيعطي احتمال إنه إشاعة جديدة. إذا `≥ 0.7`، القرار **`likely_rumor`** وبيروح لمراجعة إنسان.
+   - إذا الـ post بيطابق خبر أكّدته منصّات التحقق (`True`)، القرار `verified_true`، مش إشاعة.
    - غير هيك، القرار `unknown`.
 3. **Spark Q2** بيعدّ لكل إشاعة: كم حساب **مختلف** نشرها بآخر `10` دقايق (بالـ **HyperLogLog**). إذا العدد عدّى الحد، بيطلع **alert**.
 4. كل إشي بينحفظ بـ **MongoDB**، و **Spark SQL** بيحلل الداتا المخزّنة.
-5. **الـ dashboard** بيعرض النتائج. وفيه controls بتغيّر سلوك السيستم وهو شغّال: thresholds، سرعة الـ replayer، و inject burst.
+5. **الـ dashboard** بيعرض النتائج. وفيه controls بتغيّر سلوك السيستم وهو شغّال: thresholds، سرعة الـ replayer، موجة إشاعة، و `New run` (collections جديدة والـ stream من الأول).
 
 **أهم الأرقام:**
 - الـ LSH بيلاقي `97.5%` من المطابقات، وبيقارن `2,139` زوج بدل `63` مليون.
@@ -278,6 +279,7 @@ Example: `عاجل انشروا قبل الحذف شرب الماء الساخن
 |---|---|---|
 | `known_rumor` | LSH similarity ≥ `min_similarity` (default 0.5) | repeats a claim fact-checkers already debunked → show the debunk |
 | `likely_rumor` | no match and `rumor_prob` ≥ `likely_rumor` (default 0.7) | may be a **new** rumor → send to a human fact-checker |
+| `verified_true` | similarity ≥ `min_similarity`, but fact-checkers **confirmed** the claim (label `True`, 198 of 6,222) | not a rumor → show the fact-check, do not count it as spread |
 | `unknown` | otherwise | no signal |
 | `duplicate` | Bloom filter (step 5) | same account, same text again → skipped |
 
@@ -349,13 +351,22 @@ Results go to MongoDB `insights` (one document per question), which the dashboar
 
 ### Step 13 — the dashboard (`dashboard/app.py`)
 
-| Tab | What the visitor does / sees |
+| Page | What the visitor does / sees |
 |---|---|
-| **Check a post** | pastes a text (or clicks *Fill with a reworded debunked claim*) → the dashboard **publishes it to Kafka `posts`** and polls MongoDB `posts` by `_id` → status, closest claim, debunk link, similarity, rumor probability, end-to-end time |
-| **Live spread** | alerts, claims spreading now (latest windows), the spread curve of one claim with the alert threshold line |
-| **Stream** | posts per micro-batch, batch time vs trigger, latency, latest decisions |
-| **Insights (Spark SQL)** | the `insights` documents |
+| **Live** | a radar of the spreading claims (closer to the centre = more accounts, red circle = alert level), the ranking with fact-check links, posts as they arrive; a click on a dot opens the claim's spread curve and its wordings |
+| **Follow a post** | pastes a text → the dashboard **publishes it to Kafka `posts`** and polls MongoDB by `_id` → every step with its real values: event, partition, cleaned text, Bloom filter, shared words, weight of each word in the model, stored document |
+| **Architecture** | the data flow with live numbers; click a box for what it does and why; the event at every stage, read from Kafka and MongoDB |
+| **Insights** | findings from the stored posts, a similarity what-if, the review queue, Spark SQL on demand, runs side by side |
+| **Machine learning** | what the model adds over LSH alone, what it costs, precision / recall per threshold, strongest words |
 | **Approx vs exact** | LSH S-curve, HyperLogLog error/memory per `rsd`, Bloom filter per `p` |
+
+The radar and the architecture diagram are small custom components (`dashboard/ui/*.js`); the rest is plain Streamlit.
+
+**Runs.** Every start of `RunAll`, and every click on **New run**, opens a new run `rN`: new MongoDB collections (`posts_rN`,
+`claim_windows_rN`, `alerts_rN`, ...), a new checkpoint folder (empty windows, empty Bloom filter), and the replayer starts again
+from the first tweet. *New run* does not restart Spark: the dashboard writes a request to MongoDB `requests`, `RunAll` stops both
+queries and starts them on the new collections; the index and the model stay in memory. Old runs stay readable in the dashboard.
+*Run Spark SQL now* works the same way: the batch queries run next to the stream, in their own FAIR scheduler pool.
 
 Controls that **change what the system does** (sidebar):
 
@@ -365,11 +376,13 @@ Controls that **change what the system does** (sidebar):
 | Likely-rumor threshold | `settings.pipeline.likely_rumor` | Q1, every batch | which unmatched posts go to human review |
 | Alert threshold | `settings.alerts.alert_accounts` | Q2, every batch | which windows raise alerts |
 | Posts per second | `producer/control.txt` | replayer | input rate |
-| Inject burst | `producer/control.txt` | replayer | N reworded copies of a claim from N accounts |
+| Launch a rumor wave | `producer/control.txt` | replayer | N reworded copies of a claim from N accounts |
+| New run | `requests` | `RunAll` | new collections, empty state, stream from the start |
+| Run Spark SQL now | `requests` | `RunAll` | recomputes `insights_rN` |
 
 ## 4. MongoDB schema and indexes
 
-Database `rumor_radar` (created by `infra/mongo-init.js`):
+Database `rumor_radar` (created by `infra/mongo-init.js`). The stream collections below exist once per run, with the suffix `_rN`:
 
 | Collection | One document per | Key fields |
 |---|---|---|
@@ -379,6 +392,8 @@ Database `rumor_radar` (created by `infra/mongo-init.js`):
 | `alerts` | alert | `claim_id`, `window_start`, `accounts`, `alerted_at` |
 | `q1_batches`, `q2_batches` | micro-batch | `posts`, `duration_ms`, `latency_p50_ms`, ... |
 | `insights` | Spark SQL question | `rows [...]`, `computed_at` |
+| `runs` | live run | `number`, `started_at`, `ended_at`, `status`, `heartbeat_at` |
+| `model_words` | word the model knows | `weight` (IDF × coefficient), `tweets` |
 | `settings` | group of thresholds | `min_similarity`, `likely_rumor`, `alert_accounts` |
 
 **Embedded vs referenced.** The match result (`claim_id`, `similarity`, `claim_label`) is **embedded** in each post:
@@ -451,6 +466,17 @@ stored posts, 138 windows with ≥ 20 accounts: mean |error| **0.93 %**, max **4
 * **Results on the 38 unseen claims (1,160 tweets, 506 rumors):** ROC AUC **0.713**;
   at threshold 0.7: precision **0.771**, recall **0.287**; at 0.5: precision 0.749, recall 0.419.
   0.7 is the default because `likely_rumor` goes to a human: few false alarms matter more than catching all.
+* **Is the model worth it?** (`EvaluateModel`, the same 1,160 unseen tweets, 506 of them spread a rumor)
+
+  | method | flagged | right | precision | recall |
+  |---|---|---|---|---|
+  | rule: contains an urgency word | 134 | 102 | 0.761 | 0.202 |
+  | LSH only | 18 | 18 | 1.000 | 0.036 |
+  | model only (p ≥ 0.7) | 188 | 145 | 0.771 | 0.287 |
+  | **LSH + model (what Q1 does)** | 205 | **162** | **0.790** | **0.320** |
+
+* **Does it delay the pipeline?** One 2,000-post batch (= 1,000 posts/s), median of 20: cleaning 20 ms, LSH 107 ms, the model
+  **+40 ms** (2 % of the 2 s trigger). The same model through `PipelineModel.transform`: +258 ms. Training is offline.
 * **Spread features tested** (`features=spread|both`, `SpreadFeatures.scala`): retweets and replies in the first hour,
   from the ArCOV19 propagation networks (the tweet time is inside the Twitter id: `(id >> 22) + 1288834974657`).
   Spread alone: AUC 0.521 (≈ random); text + spread: 0.714 (no gain). In this data false tweets do not spread faster
@@ -495,20 +521,24 @@ bash spark/submit.sh build
 bash spark/submit.sh rumorradar.BuildClaimIndex                   # LSH index + MongoDB claims
 bash spark/submit.sh rumorradar.TrainRumorModel                   # rumor model -> models/rumor_lr
 
-# 5. The streaming queries Q1 + Q2 (terminal 1)
-bash spark/submit.sh rumorradar.RunAll
+bash spark/submit.sh rumorradar.EvaluateModel                     # model weights per word for the dashboard + section 6 tables
 
-# 6. The replayer (terminal 2) — type commands while it runs: rate 300, burst 200, stats, quit
-.venv/Scripts/python producer/replayer.py --rate 100
-
-# 7. The dashboard (terminal 3) -> http://localhost:8501
-.venv/Scripts/streamlit run dashboard/app.py
-
-# 8. Batch analytics over the stored data (any time; the Insights tab shows the result)
-bash spark/submit.sh rumorradar.BatchAnalytics
+# 5. Everything live: Docker + dashboard (http://localhost:8501) + Spark Q1 and Q2. Then press "Start the stream".
+bash start.sh                                                     # or: bash start.sh resume=true  (continue the last run)
 ```
 
-Clean start (empty stream data, keep the claims): `rm -rf checkpoints` and
+The parts can also be started alone:
+
+```bash
+bash spark/submit.sh rumorradar.RunAll                            # Q1 + Q2
+.venv/Scripts/python producer/replayer.py --rate 100              # commands while it runs: rate 300, burst 200, stats, quit
+.venv/Scripts/streamlit run dashboard/app.py
+bash spark/submit.sh rumorradar.BatchAnalytics                    # Spark SQL on the newest run (run=r3 for another one)
+```
+
+**Plug the laptop in** before a demo or a measurement: on battery, batches were 10 to 20 times slower.
+
+Delete all runs (keep the claims): `rm -rf checkpoints` and
 `docker exec -i rr-mongodb mongosh rumor_radar < infra/reset-stream-data.js`.
 
 Options are `key=value` arguments, for example `bash spark/submit.sh rumorradar.RunAll alertAccounts=100`
@@ -519,6 +549,7 @@ or `bash spark/submit.sh rumorradar.Q1Ingest sink=console` (Q1 alone, printing t
 ```bash
 bash spark/submit.sh rumorradar.EvaluateSketches                  # section 5 -> lsh_*.csv, hll_vs_exact.csv, bloom_vs_exact.csv
 bash spark/submit.sh rumorradar.TrainRumorModel save=false        # section 6 (features=text|spread|both)
+bash spark/submit.sh rumorradar.EvaluateModel                     # section 6 -> ml_value.csv, ml_thresholds.csv, stage_cost.csv
 for r in 100 300 1000; do bash evaluation/bench_batches.sh final $r 90 submit; done    # section 7 -> batches.csv
 bash spark/submit.sh rumorradar.BatchAnalytics                    # hll_check -> hll_stream_check.csv
 .venv/Scripts/python evaluation/plot_figures.py                   # fig_lsh_scurve, fig_hll, fig_bloom, fig_throughput
@@ -550,7 +581,12 @@ bash spark/submit.sh rumorradar.BatchAnalytics                    # hll_check ->
 | `spark/.../SpreadFeatures.scala` | spread features from the propagation networks (section 6) |
 | `spark/.../BatchAnalytics.scala` | batch: Spark SQL over MongoDB → `insights` (step 12) |
 | `spark/.../EvaluateSketches.scala` | batch: LSH / HLL / Bloom vs exact (section 5) |
-| `dashboard/app.py` | Streamlit dashboard (step 13) |
+| `spark/.../Runs.scala` | runs: new collections, indexes, checkpoints, requests from the dashboard |
+| `spark/.../EvaluateModel.scala` | batch: value and cost of the rumor model, weight of every word (section 6) |
+| `start.sh` | starts Docker, the dashboard and Spark |
+| `dashboard/app.py` | Streamlit dashboard: frame and controls (step 13) |
+| `dashboard/app_pages/`, `dashboard/ui/` | the six pages; the radar and the architecture drawing (JavaScript) |
+| `dashboard/rr.py`, `dashboard/widgets.py` | MongoDB / Kafka / replayer helpers; Python side of the two drawings |
 | `evaluation/` | benchmark script, figure script, results (CSV + PNG) |
 | `docs/` | course brief, proposal, AI-usage log |
 | `paper/` | demo paper (LaTeX, ACM sigconf) |

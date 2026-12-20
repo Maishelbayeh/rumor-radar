@@ -16,7 +16,8 @@ GRID = {"top": 10, "left": 8, "right": 60, "bottom": 4, "containLabel": True}
 def load(run):
     """All aggregations of this page. `run` is only the cache key: rr.coll() uses the chosen run."""
     posts = rr.coll("posts")
-    known = {"$match": {"status": "known_rumor"}}
+    # rumor waves we launched ourselves are left out: they would decide which claim and which platform "wins"
+    known = {"$match": {"status": "known_rumor", "type": {"$ne": "burst"}}}
     claims = list(posts.aggregate([
         known,
         {"$group": {"_id": "$match.claim_id", "posts": {"$sum": 1}, "accounts": {"$addToSet": "$author_id"},
@@ -82,7 +83,7 @@ with left:
                         "itemStyle": {"color": INK}, "label": {"show": True, "position": "right"}}]},
             height=280, alt="Different wordings per debunked claim, for the eight most reworded claims")
         rr.arabic(rr.claim(many["_id"]).get("claim"))
-        st.caption(f"{many['_id']}: an exact text search finds one wording at a time. MinHash LSH linked all of them to one claim.")
+        st.caption(f"{many['_id']}: an exact text search finds one wording at a time. MinHash LSH linked all of them to one claim. Launched waves are not counted.")
 with right:
     by_source = {}
     for c in claims:
@@ -104,7 +105,7 @@ with right:
                         "label": {"show": True, "position": "right", "formatter": "percent"}}
                        for name, colour in [("Share of the archive", GRAY), ("Share of rumors caught", INK)]]},
             height=280, alt="Share of the fact-check archive against share of caught rumors, per platform")
-        st.caption("No single platform covers the rumors that come back, so the system uses five.")
+        st.caption("No single platform covers the rumors that come back, so the system uses five. Launched waves are not counted.")
 
 # ------------------------------------------------------------------------------------------------- 4. threshold + 5. alert time
 left, right = st.columns(2, gap="large")
