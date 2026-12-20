@@ -17,19 +17,26 @@ import org.apache.spark.sql.functions._
   *   throughput        Q1 micro-batches: posts per batch, batch duration, latency (from q1_batches)
   * Each answer is written back to MongoDB `insights` as one document {_id: name, rows: [...]}: the dashboard reads them.
   *
-  * Run:  bash spark/submit.sh rumorradar.BatchAnalytics
+  * Run:  bash spark/submit.sh rumorradar.BatchAnalytics            (newest run; run=r3 for another one)
   */
 object BatchAnalytics {
 
   def main(args: Array[String]): Unit = {
     val opt = Common.parseArgs(args)
     val spark = Common.session("RumorRadar-BatchAnalytics", opt + ("partitions" -> "8"))
+    // the newest run, or the one given with run=r3
+    run(spark, Runs.latest(Common.mongoUri(opt)).map(r => Map("run" -> r)).getOrElse(Map.empty) ++ opt, writeCsv = true)
+    spark.stop()
+  }
+
+  /** Also called by RunAll ("Run Spark SQL" in the dashboard), next to the running stream. */
+  def run(spark: SparkSession, opt: Map[String, String], writeCsv: Boolean = false): Unit = {
     val uri = Common.mongoUri(opt)
 
     def load(name: String): DataFrame = spark.read.format("mongodb")
       .option("spark.mongodb.connection.uri", uri)
       .option("spark.mongodb.database", MongoSide.Database)
-      .option("spark.mongodb.collection", name)
+      .option("spark.mongodb.collection", if (name == "claims") name else Runs.coll(opt, name))
       .option("sampleSize", "20000")            // schema is inferred from a sample of the documents
       .load()
     Seq("posts", "claims", "claim_windows", "q1_batches").foreach(n => load(n).createOrReplaceTempView(n))
@@ -105,24 +112,29 @@ object BatchAnalytics {
         FROM q1_batches WHERE batch_id > 2""")
 
     insights.foreach { case (name, sql) =>
+      val t0 = System.currentTimeMillis()
       val df = spark.sql(sql).cache()
-      println(s">>> insight $name (${df.count()} rows)")
+      val n = df.count()
+      val ms = System.currentTimeMillis() - t0
+      println(s">>> insight $name ($n rows, $ms ms)")
       df.show(10, truncate = 60)
-      save(df, name, uri)
-      if (name == "hll_check") summarizeHll(df)
+      save(df, name, sql.stripMargin.trim, ms, uri, Runs.coll(opt, "insights"))
+      if (name == "hll_check" && writeCsv) summarizeHll(df)
+      df.unpersist()
     }
-    spark.stop()
+    spark.table("posts").unpersist()
   }
 
-  /** One document per insight: {_id: name, rows: [ ...all rows as sub-documents... ], computed_at}. */
-  private def save(df: DataFrame, name: String, uri: String): Unit =
+  /** One document per insight: {_id: name, rows: [ ...all rows as sub-documents... ], sql, ms, computed_at}. */
+  private def save(df: DataFrame, name: String, sql: String, ms: Long, uri: String, collection: String): Unit =
     df.agg(collect_list(struct(df.columns.map(col): _*)).as("rows"))
       .withColumn("_id", lit(name))
+      .withColumn("sql", lit(sql)).withColumn("ms", lit(ms))        // the dashboard shows the query and its time
       .withColumn("computed_at", current_timestamp())
       .write.format("mongodb").mode("append")      // same _id -> replaced
       .option("spark.mongodb.connection.uri", uri)
       .option("spark.mongodb.database", MongoSide.Database)
-      .option("spark.mongodb.collection", "insights")
+      .option("spark.mongodb.collection", collection)
       .save()
 
   /** HLL in the real stream: error over all windows with >= 20 accounts -> evaluation/results/hll_stream_check.csv */

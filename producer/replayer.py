@@ -13,6 +13,7 @@ Runtime control (same commands from the terminal or from producer/control.txt, w
   share 0.3           probability that a message is a share of a recent post
   late 0.1            fraction of posts whose event_time is in the past (tests the watermark)
   latemax 420         how late, at most, in seconds (default 240 = 4 min; > 300 = some posts behind Q2's 5-min watermark)
+  restart             start again from the first tweet (the dashboard sends it when a new run opens)
   stats | quit
 
 Run:  python producer/replayer.py --rate 100                 (continuous: one post every 10 ms)
@@ -224,6 +225,8 @@ class Replayer:
                     self.share_prob = float(rest[0]); print(f"share probability -> {self.share_prob}")
                 elif cmd == "late":
                     self.late_frac = float(rest[0]); print(f"late fraction -> {self.late_frac}")
+                elif cmd == "restart":
+                    self.tweet_idx = 0; self.recent.clear(); self.burst_queue.clear(); print("restarted from the first tweet")
                 elif cmd == "stats":
                     print(self.counts)
                 elif cmd in ("quit", "exit"):

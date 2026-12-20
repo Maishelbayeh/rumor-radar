@@ -62,6 +62,13 @@ object ClaimMatcher {
   def jaccard(a: Column, b: Column): Column =
     size(array_intersect(a, b)).cast("double") / size(array_union(a, b))
 
+  /** The archive also holds claims that the fact-checkers CONFIRMED (label True, 198 of 6,222). Repeating one of those is
+    * not a rumor. So after matching: `matched` stays true only for debunked claims, and `verified` marks confirmed ones. */
+  val DebunkedLabels: Seq[String] = Seq("False", "Partly-false", "Sarcasm")
+  def splitByVerdict(posts: DataFrame): DataFrame = posts
+    .withColumn("verified", coalesce(col("matched") && col("match.claim_label") === "True", lit(false)))
+    .withColumn("matched", coalesce(col("matched") && col("match.claim_label").isin(DebunkedLabels: _*), lit(false)))
+
   /** Result stored inside each post (embedded in MongoDB `posts`). */
   case class Match(claim_id: String, similarity: Double, claim_label: String)
 

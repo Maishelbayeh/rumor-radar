@@ -83,12 +83,12 @@ object Q2Windows {
           out.write.format("mongodb").mode("append")
             .option("spark.mongodb.connection.uri", mongoUri)
             .option("spark.mongodb.database", MongoSide.Database)
-            .option("spark.mongodb.collection", "claim_windows")
+            .option("spark.mongodb.collection", Runs.coll(opt, "claim_windows"))
             .save()                                 // same _id -> replaced, so each window is one document
           val t2 = System.currentTimeMillis()
-          writeAlerts(spark, out, alerted, mongoUri, bootstrap)
+          writeAlerts(spark, out, alerted, mongoUri, bootstrap, Runs.coll(opt, "alerts"))
           val t3 = System.currentTimeMillis()
-          MongoSide.writeMetrics(mongoUri, "q2_batches", "q2", batchId, Map(
+          MongoSide.writeMetrics(mongoUri, Runs.coll(opt, "q2_batches"), "q2", batchId, Map(
             "windows_updated" -> n, "duration_ms" -> (t3 - t0), "trigger_ms" -> triggerSec * 1000L,
             "alert_accounts" -> alertAccounts))
           println(f">>> [q2] batch $batchId%4d | $n%4d windows updated -> claim_windows | alert threshold $alertAccounts accounts | " +
@@ -99,7 +99,7 @@ object Q2Windows {
         out.unpersist()
         ()
       }
-      .option("checkpointLocation", "checkpoints/q2-matched")   // offsets AND the window state (new source -> new dir)
+      .option("checkpointLocation", s"${Runs.checkpoints(opt)}/q2-matched")   // offsets AND the window state (new source -> new dir)
       .trigger(Trigger.ProcessingTime(s"$triggerSec seconds"))
       .queryName("q2")
       .start()
@@ -108,7 +108,7 @@ object Q2Windows {
   /** One alert per claim per burst: a sliding window means the same burst is inside 10 windows, so a claim
     * alerts again only if its new alert window starts >= 10 minutes after the last one. */
   private def writeAlerts(spark: SparkSession, out: DataFrame, alerted: mutable.Map[String, Long],
-                          mongoUri: String, bootstrap: String): Unit = {
+                          mongoUri: String, bootstrap: String, alertsCollection: String): Unit = {
     val candidates = out.where(col("alert"))
       .groupBy("claim_id").agg(max_by(struct("window_start", "window_end", "posts", "accounts"), col("accounts")).as("w"))
       .select(col("claim_id"), col("w.*"))
@@ -133,7 +133,7 @@ object Q2Windows {
       .write.format("mongodb").mode("append")
       .option("spark.mongodb.connection.uri", mongoUri)
       .option("spark.mongodb.database", MongoSide.Database)
-      .option("spark.mongodb.collection", "alerts")
+      .option("spark.mongodb.collection", alertsCollection)
       .save()
     fresh.foreach(r => println(s"!!! ALERT claim ${r.getAs[String]("claim_id")}: ${r.getAs[Long]("accounts")} distinct accounts " +
       s"in window starting ${r.getAs[java.sql.Timestamp]("window_start").toInstant} (UTC)"))

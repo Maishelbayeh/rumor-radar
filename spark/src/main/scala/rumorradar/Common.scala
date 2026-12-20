@@ -57,7 +57,10 @@ object Common {
 
   /** Kafka topic `posts` as an unbounded streaming DataFrame, parsed and normalized. */
   def kafkaPosts(spark: SparkSession, opt: Map[String, String]): DataFrame = {
-    parseAndNormalize(kafkaTopic(spark, opt, "posts"))
+    // At most this many posts in one micro-batch. If Spark was slow or stopped, the waiting posts are then worked off in
+    // several normal batches (the dashboard keeps moving) instead of one huge batch. 6,000 per 2 s = 3 x our highest rate.
+    val limit = opt.getOrElse("maxPerTrigger", "6000")
+    parseAndNormalize(kafkaTopic(spark, opt + ("maxOffsetsPerTrigger" -> limit), "posts"))
   }
 
   /** A Kafka topic as an unbounded streaming DataFrame: key, value, topic, partition, offset, timestamp. */
@@ -68,6 +71,7 @@ object Common {
       .option("subscribe", topic)
       .option("startingOffsets", opt.getOrElse("startingOffsets", "latest"))  // latest = only messages sent after start
       .option("failOnDataLoss", "false")
+      .options(opt.filter(_._1 == "maxOffsetsPerTrigger"))
       // Kafka's default fetch.max.wait.ms = 500: a fetch sent ahead for data that is not there yet can hold the next
       // task up to 0.5 s. Measured at 300 posts/s on a read-only query: batch median 592 ms -> 427 ms with 10 ms.
       .option("kafka.fetch.max.wait.ms", "10")

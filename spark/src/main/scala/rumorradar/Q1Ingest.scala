@@ -12,6 +12,7 @@ import org.apache.spark.sql.streaming.{StreamingQuery, Trigger}
   *   3. MinHash LSH: closest known debunked claim + Jaccard similarity    (ClaimMatcher)
   *   4. no match -> logistic-regression rumor probability                 (RumorModel)
   *   5. status:  known_rumor   similarity >= min_similarity  (repeats a claim fact-checkers already debunked)
+  *               verified_true same, but the fact-checkers confirmed the claim (label True)
   *               likely_rumor  no match, rumor_prob >= likely_rumor  (looks like a NEW rumor -> human review)
   *               unknown       anything else
   *               duplicate     step 2
@@ -44,7 +45,7 @@ object Q1Ingest {
     val mongoUri      = Common.mongoUri(opt)
     val bootstrap     = Common.bootstrap(opt)
     val rumorScore    = RumorModel.load().map(m => RumorModel.scorer(spark, m))   // trained offline by TrainRumorModel
-    val checkpoint    = s"checkpoints/q1-$sink"     // Kafka offsets are saved here -> a restart continues where it stopped
+    val checkpoint    = s"${Runs.checkpoints(opt)}/q1-$sink"     // Kafka offsets are saved here -> a restart continues where it stopped
 
     val reposts =
       if (opt.getOrElse("bloom", "on") == "on")
@@ -74,23 +75,25 @@ object Q1Ingest {
           keys.zip(seen).collect { case (r, true) => r.getString(0) }.toSet
         case None => Set.empty
       }
+      val tBloom = System.currentTimeMillis()
       val isDuplicate = udf((id: String) => duplicateIds.contains(id))
       val fresh = batch.where(!isDuplicate(col("post_id")))
 
       // steps 3-5: LSH match -> rumor model for posts with no match -> status
-      val lsh = ClaimMatcher.matchPosts(fresh, index, minSim)
+      val lsh = ClaimMatcher.splitByVerdict(ClaimMatcher.matchPosts(fresh, index, minSim))
       val scored = rumorScore match {
         case Some(score) => score(lsh)
         case None        => lsh.withColumn("rumor_prob", lit(null).cast("double"))
       }
       val decided = scored
-        .withColumn("rumor_prob", when(!col("matched"), col("rumor_prob")))   // matched posts do not need it
+        .withColumn("rumor_prob", when(!col("matched") && !col("verified"), col("rumor_prob")))   // matched posts do not need it
         .withColumn("status",
           when(col("matched"), "known_rumor")
+            .when(col("verified"), "verified_true")
             .when(col("rumor_prob") >= likelyAt, "likely_rumor")
             .otherwise("unknown"))
       val duplicates = batch.where(isDuplicate(col("post_id")))
-        .withColumn("matched", lit(false)).withColumn("status", lit("duplicate"))
+        .withColumn("matched", lit(false)).withColumn("verified", lit(false)).withColumn("status", lit("duplicate"))
       val nowMs = System.currentTimeMillis()
       val out = decided.unionByName(duplicates, allowMissingColumns = true)   // duplicates: match / rumor_prob = null
         .drop("repost_key")
@@ -100,9 +103,11 @@ object Q1Ingest {
 
       val c = out.agg(count(lit(1)), sum(col("matched").cast("int")),
         sum((col("status") === "likely_rumor").cast("int")),
-        expr("percentile_approx(latency_ms, 0.5)"), max("latency_ms")).head()   // forces matching + scoring now
+        expr("percentile_approx(latency_ms, 0.5)"), max("latency_ms"), sum(col("verified").cast("int"))).head()   // forces matching + scoring now
       def num(i: Int): Long = Option(c.get(i)).map(_.toString.toLong).getOrElse(0L)
       val (n, known, likely, latP50, latMax) = (num(0), num(1), num(2), num(3), num(4))
+
+      val tDecide = System.currentTimeMillis()
 
       // step 6: sinks
       sink match {
@@ -114,10 +119,11 @@ object Q1Ingest {
           out.write.format("mongodb").mode("append")
             .option("spark.mongodb.connection.uri", mongoUri)
             .option("spark.mongodb.database", MongoSide.Database)
-            .option("spark.mongodb.collection", "posts")
+            .option("spark.mongodb.collection", Runs.coll(opt, "posts"))
             .save()                                 // _id = post_id -> a re-run batch replaces, never duplicates
         case other => sys.error(s"unknown sink: $other")
       }
+      val tStore = System.currentTimeMillis()
       // Only known_rumor posts have a claim_id, so only they go to Q2 (key = claim_id). If this batch is re-run
       // after a crash, a message may be sent twice: HLL distinct accounts stay the same, count(*) can be a bit higher.
       if (known > 0) {
@@ -130,9 +136,12 @@ object Q1Ingest {
       reposts.foreach(_.save(batchId))              // only after the batch was written
       val ms = System.currentTimeMillis() - t0
       if (sink == "mongo" && n > 0)
-        MongoSide.writeMetrics(mongoUri, "q1_batches", "q1", batchId, Map(
-          "posts" -> n, "duplicates" -> duplicateIds.size.toLong, "known_rumor" -> known, "likely_rumor" -> likely,
+        MongoSide.writeMetrics(mongoUri, Runs.coll(opt, "q1_batches"), "q1", batchId, Map(
+          "posts" -> n, "duplicates" -> duplicateIds.size.toLong, "known_rumor" -> known, "likely_rumor" -> likely, "verified_true" -> num(5),
           "duration_ms" -> ms, "trigger_ms" -> triggerSec * 1000L, "latency_p50_ms" -> latP50, "latency_max_ms" -> latMax,
+          // where the time of this batch went: read + parse + Bloom | LSH + model | MongoDB write | Kafka `matched` + save
+          "read_bloom_ms" -> (tBloom - t0), "decide_ms" -> (tDecide - tBloom), "store_ms" -> (tStore - tDecide),
+          "publish_ms" -> (System.currentTimeMillis() - tStore),
           "min_similarity" -> minSim, "likely_threshold" -> likelyAt))
       println(f">>> [q1] batch $batchId%4d | $n%5d posts | ${duplicateIds.size}%4d duplicate | $known%4d known_rumor (sim >= $minSim) | " +
         f"$likely%4d likely_rumor (p >= $likelyAt) | latency p50 $latP50%6d ms | took $ms%5d ms -> $sink")

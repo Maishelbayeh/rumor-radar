@@ -1,6 +1,6 @@
 package rumorradar
 
-import com.mongodb.client.{MongoClient, MongoClients}
+import com.mongodb.client.{MongoClient, MongoClients, MongoCollection}
 import com.mongodb.client.model.ReplaceOptions
 import org.bson.Document
 
@@ -21,6 +21,8 @@ object MongoSide {
     if (client == null) client = MongoClients.create(uri)
     client.getDatabase(Database)
   }
+
+  def collection(uri: String, name: String): MongoCollection[Document] = db(uri).getCollection(name)
 
   /** settings._id = id, field -> number, or `default` if missing / MongoDB not reachable. */
   def setting(uri: String, id: String, field: String, default: Double): Double =

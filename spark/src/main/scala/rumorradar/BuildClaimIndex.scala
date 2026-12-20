@@ -52,7 +52,7 @@ object BuildClaimIndex {
 
     // 4) MongoDB `claims` (referenced from posts by claim_id; the dashboard shows text + debunk link)
     claims.select(col("claim_id").as("_id"), col("claim_id"), col("claim"), col("label"), col("source"),
-        col("source_url"), col("date"), col("category"))
+        col("source_url"), col("date"), col("category"), col("tokens"))     // tokens: the dashboard shows the shared words
       .write.format("mongodb").mode("overwrite")
       .option("spark.mongodb.connection.uri", mongoUri)
       .option("spark.mongodb.database", MongoSide.Database)
