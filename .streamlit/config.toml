@@ -1,0 +1,26 @@
+# Look of the dashboard. One font family that has both Latin and Arabic letters, so claims and numbers sit well together.
+[client]
+toolbarMode = "minimal"        # no Deploy button
+
+[theme]
+base = "light"
+font = "'IBM Plex Sans Arabic':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap, 'Segoe UI', sans-serif"
+codeFont = "'IBM Plex Mono':https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap, Consolas, monospace"
+primaryColor = "#16324f"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f1f4f6"
+textColor = "#17212b"
+borderColor = "#d5dce2"
+linkColor = "#1d5fa8"
+baseRadius = "4px"
+headingFontSizes = ["30px", "22px", "17px", "15px", "14px", "13px"]
+headingFontWeights = [700, 600, 600, 600, 500, 500]
+metricValueFontSize = "1.7rem"
+metricValueFontWeight = 600
+chartCategoricalColors = ["#1d5fa8", "#d9541e", "#00916e", "#b07a00"]
+paddingTop = "1rem"
+paddingBottom = "3rem"
+
+[theme.sidebar]
+backgroundColor = "#f1f4f6"
+secondaryBackgroundColor = "#ffffff"

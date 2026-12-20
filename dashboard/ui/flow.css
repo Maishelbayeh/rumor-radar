@@ -1,0 +1,23 @@
+.wrap { font-family: var(--st-font); color: #17212b; }
+svg { width: 100%; height: auto; display: block; }
+.lane { fill: #f4f7f9; }
+.laneName { fill: #5c6873; font-size: 14px; font-weight: 600; }
+.node { cursor: pointer; }
+.node rect.box { fill: #fff; stroke: #aab7c2; stroke-width: 1.3; }
+.node:hover rect.box, .node:focus rect.box { stroke: #16324f; stroke-width: 2; }
+.node.on rect.box { stroke: #16324f; stroke-width: 2.6; }
+.node:focus { outline: none; }
+.node.spark rect.box { fill: #fff6ef; stroke: #e0a983; }
+.node.kafka rect.box { fill: #f1f3f5; stroke: #77838e; }
+.node.mongo rect.box { fill: #f0f8f3; stroke: #8dbd9f; }
+.node.ml rect.box { fill: #fff; stroke: #d98a00; stroke-width: 2; }
+.name { font-size: 16px; font-weight: 600; fill: #17212b; }
+.sub { font-size: 12.5px; fill: #55616c; }
+.num { font-size: 19px; font-weight: 600; fill: #16324f; }
+.icon { fill: none; stroke: #16324f; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.edge { fill: none; stroke: #9aa8b4; stroke-width: 1.6; }
+.edge.dash { stroke-dasharray: 5 5; }
+.edgeText { font-size: 12.5px; fill: #55616c; }
+.step rect { fill: #fff; stroke: #e0a983; }
+.step.ml rect { stroke: #d98a00; stroke-width: 2.4; fill: #fffaf0; }
+.part { fill: #77838e; }
