@@ -1,0 +1,8 @@
+method,tweets,rumors,auc,rule,flagged,hits,precision,recall
+random,1160,506,0.4866,u >= 0.5,582,251,0.4313,0.4960
+random,1160,506,0.4866,u >= 0.7,365,153,0.4192,0.3024
+keyword rule,1160,506,0.5765,>= 1 urgency word,134,102,0.7612,0.2016
+LR model,1160,506,0.7129,p >= 0.5,283,212,0.7491,0.4190
+LR model,1160,506,0.7129,p >= 0.7,188,145,0.7713,0.2866
+LR model,1160,506,0.7129,top 134 (as many as the rule),134,110,0.8209,0.2174
+AUC model - keyword (bootstrap over 38 claims),1160,506,0.1364,95% CI 0.0047..0.2801; model better in 98.0% of rounds,,,,

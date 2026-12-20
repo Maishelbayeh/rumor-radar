@@ -475,8 +475,44 @@ stored posts, 138 windows with ≥ 20 accounts: mean |error| **0.93 %**, max **4
   | model only (p ≥ 0.7) | 188 | 145 | 0.771 | 0.287 |
   | **LSH + model (what Q1 does)** | 205 | **162** | **0.790** | **0.320** |
 
+* **Is the model needed at all?** (`EvaluateModel part=worth`, `ml_need.csv`) Of the **1,753** ArCOV19 tweets
+  labelled False, **1,614 (92 %)** have **no** LSH match (best similarity < 0.5): without the model the system says
+  nothing about them. 488 of those are on the 38 test claims; the model flags **144** at p ≥ 0.7 and **197** at
+  p ≥ 0.5; the keyword rule flags 102. (On the 100 training claims the model flags 1,124 of 1,126, but it has seen
+  those tweets, so that number is not a result.)
+* **Baselines on the same 38 test claims** (seed 2026, 1,160 tweets, 506 rumors, `ml_baselines.csv`). The random
+  score is uniform in [0, 1]; the keyword score is the number of urgency words (عاجل، انشروا، حصري، تحذير ...;
+  the rule flags a tweet with at least one).
+
+  | method | ROC AUC | flags a tweet when | flagged | precision | recall |
+  |---|---|---|---|---|---|
+  | random | 0.487 | u ≥ 0.5 | 582 | 0.431 | 0.496 |
+  | random | 0.487 | u ≥ 0.7 | 365 | 0.419 | 0.302 |
+  | keyword rule | 0.577 | ≥ 1 urgency word | 134 | 0.761 | 0.202 |
+  | **LR model** | **0.713** | p ≥ 0.5 | 283 | 0.749 | 0.419 |
+  | **LR model** | **0.713** | p ≥ 0.7 (Q1 default) | 188 | 0.771 | 0.287 |
+  | LR model | 0.713 | its top 134 (as many as the rule) | 134 | 0.821 | 0.217 |
+
+  The model's AUC is 0.136 higher than the rule's. Bootstrap over the 38 claims (1,000 rounds): 95 % CI of the
+  difference **0.005 to 0.280**, model better in 98 % of rounds. So the model ranks better than the rule, but with
+  only 38 test claims the size of the gain is uncertain. When both flag the same number of tweets, the gain is small
+  (precision 0.82 vs 0.76). Most of the gain is **recall**: at about the rule's precision, the model finds 145
+  rumors instead of 102 (at 0.7), or 212 (at 0.5). The keyword rule cannot flag more, because a tweet with no urgency
+  word gets no score. Note: 44 % of the test tweets are rumors (19 % in the whole dataset), so precision would be
+  lower on a real stream. Random precision (0.43) shows this base rate.
 * **Does it delay the pipeline?** One 2,000-post batch (= 1,000 posts/s), median of 20: cleaning 20 ms, LSH 107 ms, the model
   **+40 ms** (2 % of the 2 s trigger). The same model through `PipelineModel.transform`: +258 ms. Training is offline.
+  **In the stream** (`RunAll`, 1,000 posts/s, 90 s, first 3 batches ignored, `model=on|off`, two pairs run back to back
+  on 20 Dec, `batches.csv` labels `model-on*` / `model-off*`):
+
+  | Q1 at 1,000 posts/s | run 1: median (p90) | run 2: median (p90) | end-to-end latency, median |
+  |---|---|---|---|
+  | without the model | 612 ms (858) | 656 ms (935) | 1.30 s |
+  | with the model | 640 ms (798) | 686 ms (1,024) | 1.29 s |
+  | difference | **+28 ms** | **+30 ms** | none |
+
+  The model adds about 30 ms (1.5 % of the 2 s trigger). Between the two runs the time changes by 40 ms, more
+  than the model adds, and the end-to-end latency stays the same.
 * **Spread features tested** (`features=spread|both`, `SpreadFeatures.scala`): retweets and replies in the first hour,
   from the ArCOV19 propagation networks (the tweet time is inside the Twitter id: `(id >> 22) + 1288834974657`).
   Spread alone: AUC 0.521 (≈ random); text + spread: 0.714 (no gain). In this data false tweets do not spread faster
@@ -549,7 +585,8 @@ or `bash spark/submit.sh rumorradar.Q1Ingest sink=console` (Q1 alone, printing t
 ```bash
 bash spark/submit.sh rumorradar.EvaluateSketches                  # section 5 -> lsh_*.csv, hll_vs_exact.csv, bloom_vs_exact.csv
 bash spark/submit.sh rumorradar.TrainRumorModel save=false        # section 6 (features=text|spread|both)
-bash spark/submit.sh rumorradar.EvaluateModel                     # section 6 -> ml_value.csv, ml_thresholds.csv, stage_cost.csv
+bash spark/submit.sh rumorradar.EvaluateModel                     # section 6 -> ml_value.csv, ml_thresholds.csv, stage_cost.csv, ml_need.csv, ml_baselines.csv
+for m in on off; do EXTRA="model=$m" bash evaluation/bench_batches.sh model-$m 1000 90 submit; done   # section 6, model cost in the stream
 for r in 100 300 1000; do bash evaluation/bench_batches.sh final $r 90 submit; done    # section 7 -> batches.csv
 bash spark/submit.sh rumorradar.BatchAnalytics                    # hll_check -> hll_stream_check.csv
 .venv/Scripts/python evaluation/plot_figures.py                   # fig_lsh_scurve, fig_hll, fig_bloom, fig_throughput

@@ -1,0 +1,9 @@
+what,tweets,share_of_false_tweets
+False tweets (all 138 claims),1753,1.0000
+False tweets with an LSH match (sim >= 0.5),139,0.0793
+False tweets with NO LSH match (sim < 0.5),1614,0.9207
+  of these on the 38 test claims,488,0.2784
+  test: model flags p >= 0.7,144,0.0821
+  test: model flags p >= 0.5,197,0.1124
+  test: keyword rule flags (>= 1 urgency word),102,0.0582
+  train claims (seen in training, inflated): model p >= 0.7,1124,0.6412

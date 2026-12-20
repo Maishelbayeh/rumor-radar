@@ -25,6 +25,7 @@ import org.apache.spark.sql.streaming.{StreamingQuery, Trigger}
   * Options (key=value): sink=console|mongo  trigger=2  startingOffsets=latest|earliest  seconds=0 (0 = forever)
   *                      minSim=0.5  likelyRumor=0.7   (defaults when MongoDB has no settings)
   *                      bloom=on|off  bloomItems=1000000  bloomFpp=0.01
+  *                      model=on|off  (off = no rumor model, every unmatched post is "unknown"; only to measure its cost)
   */
 object Q1Ingest {
 
@@ -44,7 +45,9 @@ object Q1Ingest {
     val defaultLikely = opt.getOrElse("likelyRumor", "0.7").toDouble
     val mongoUri      = Common.mongoUri(opt)
     val bootstrap     = Common.bootstrap(opt)
-    val rumorScore    = RumorModel.load().map(m => RumorModel.scorer(spark, m))   // trained offline by TrainRumorModel
+    val rumorScore    =                                              // trained offline by TrainRumorModel
+      if (opt.getOrElse("model", "on") == "on") RumorModel.load().map(m => RumorModel.scorer(spark, m))
+      else { println(">>> rumor model OFF (model=off)"); None }
     val checkpoint    = s"${Runs.checkpoints(opt)}/q1-$sink"     // Kafka offsets are saved here -> a restart continues where it stopped
 
     val reposts =
