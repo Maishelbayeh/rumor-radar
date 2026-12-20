@@ -1,0 +1,7 @@
+method,tweets,rumors,flagged,hits,precision,recall
+flag everything,1160,506,1160,506,0.4362,1.0000
+urgency words (rule),1160,506,134,102,0.7612,0.2016
+LSH only,1160,506,18,18,1.0000,0.0356
+model only (p >= 0.7),1160,506,188,145,0.7713,0.2866
+LSH + model (p >= 0.7),1160,506,205,162,0.7902,0.3202
+LSH + model (p >= 0.5),1160,506,286,215,0.7517,0.4249

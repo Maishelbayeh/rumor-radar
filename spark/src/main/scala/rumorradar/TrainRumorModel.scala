@@ -4,7 +4,7 @@ import org.apache.spark.ml.{Pipeline, PipelineModel}
 import org.apache.spark.ml.classification.LogisticRegression
 import org.apache.spark.ml.evaluation.BinaryClassificationEvaluator
 import org.apache.spark.ml.feature.{HashingTF, IDF, VectorAssembler}
-import org.apache.spark.sql.DataFrame
+import org.apache.spark.sql.{DataFrame, SparkSession}
 import org.apache.spark.sql.functions._
 
 /** Offline training (batch, run once) of the rumor-probability model used by Q1 for posts with no LSH match.
@@ -25,6 +25,20 @@ import org.apache.spark.sql.functions._
   * Output: models/rumor_lr (PipelineModel) + precision / recall / F1 on the test claims.
   */
 object TrainRumorModel {
+  /** ArCOV19 tweets + claim id (from the file name claimNNN.txt) + label. */
+  def loadTweets(spark: SparkSession): DataFrame =
+    spark.read.option("header", "true").option("sep", "\t").option("multiLine", "true").option("escape", "\"")
+      .csv("data/raw/arcov19_rumors/relevant_tweets/*.txt")
+      .withColumn("claim_id", regexp_extract(input_file_name(), "claim(\\d+)\\.txt", 1))
+      .select(col("claim_id"), col("tweetID").as("tweet_id"), col("tweetText").as("text"), col("label").as("tweet_label"))
+      .where(col("text").isNotNull && col("tweet_label").isin("True", "False", "Other"))
+
+  /** Split by CLAIM: shuffle the claim ids with a fixed seed, the first trainClaims -> train. */
+  def trainClaimIds(tweets: DataFrame, trainClaims: Int, seed: Long): Set[String] = {
+    val claimIds = tweets.select("claim_id").distinct().collect().map(_.getString(0)).sorted
+    new scala.util.Random(seed).shuffle(claimIds.toSeq).take(trainClaims).toSet
+  }
+
   def main(args: Array[String]): Unit = {
     val opt = Common.parseArgs(args)
     val spark = Common.session("RumorRadar-TrainRumorModel", opt + ("partitions" -> "8"))
@@ -32,11 +46,7 @@ object TrainRumorModel {
     val seed = opt.getOrElse("seed", "2026").toLong
 
     // 1) tweets + claim id (from the file name claimNNN.txt) + label
-    val all = spark.read.option("header", "true").option("sep", "\t").option("multiLine", "true").option("escape", "\"")
-      .csv("data/raw/arcov19_rumors/relevant_tweets/*.txt")
-      .withColumn("claim_id", regexp_extract(input_file_name(), "claim(\\d+)\\.txt", 1))
-      .select(col("claim_id"), col("tweetID").as("tweet_id"), col("tweetText").as("text"), col("label").as("tweet_label"))
-      .where(col("text").isNotNull && col("tweet_label").isin("True", "False", "Other"))
+    val all = loadTweets(spark)
     val features = opt.getOrElse("features", "text")
     val withSpread =
       if (features == "text") all
@@ -47,10 +57,9 @@ object TrainRumorModel {
       .withColumn("rid", monotonically_increasing_id())             // row id, to compare two scorings row by row
       .cache()
 
-    // 2) split by CLAIM: shuffle the claim ids with a fixed seed, first trainClaims -> train
-    val claimIds = data.select("claim_id").distinct().collect().map(_.getString(0)).sorted
-    val shuffled = new scala.util.Random(seed).shuffle(claimIds.toSeq)
-    val trainSet = shuffled.take(trainClaims).toSet
+    // 2) split by CLAIM
+    val trainSet = trainClaimIds(data, trainClaims, seed)
+    val testClaims = data.select("claim_id").distinct().count() - trainSet.size
     val isTrain = col("claim_id").isin(trainSet.toSeq: _*)
     val train0 = RumorModel.prepare(data.where(isTrain))
     val test = RumorModel.prepare(data.where(!isTrain))
@@ -58,7 +67,7 @@ object TrainRumorModel {
     val counts = train0.groupBy("label").count().collect().map(r => r.getDouble(0) -> r.getLong(1)).toMap
     val posWeight = counts.getOrElse(0.0, 1L).toDouble / counts.getOrElse(1.0, 1L)
     val train = train0.withColumn("weight", when(col("label") === 1.0, posWeight).otherwise(1.0))
-    println(f">>> claims: ${trainSet.size} train, ${claimIds.length - trainSet.size} test | tweets: ${train.count()} train " +
+    println(f">>> claims: ${trainSet.size} train, $testClaims test | tweets: ${train.count()} train " +
       f"(${counts.getOrElse(1.0, 0L)} rumor), ${test.count()} test (${test.where(col("label") === 1.0).count()} rumor) | rumor weight $posWeight%.2f")
 
     // 3) pipeline: words -> TF -> IDF, + cues (+ spread) -> one vector -> logistic regression
