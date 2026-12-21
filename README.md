@@ -351,6 +351,8 @@ Results go to MongoDB `insights` (one document per question), which the dashboar
 
 ### Step 13 — the dashboard (`dashboard/app.py`)
 
+Every page, control and number explained, in Arabic: [`dashboard/README.md`](dashboard/README.md).
+
 | Page | What the visitor does / sees |
 |---|---|
 | **Live** | a radar of the spreading claims (closer to the centre = more accounts, red circle = alert level), the ranking with fact-check links, posts as they arrive; a click on a dot opens the claim's spread curve and its wordings |
@@ -505,14 +507,14 @@ stored posts, 138 windows with ≥ 20 accounts: mean |error| **0.93 %**, max **4
   **In the stream** (`RunAll`, 1,000 posts/s, 90 s, first 3 batches ignored, `model=on|off`, two pairs run back to back
   on 20 Dec, `batches.csv` labels `model-on*` / `model-off*`):
 
-  | Q1 at 1,000 posts/s | run 1: median (p90) | run 2: median (p90) | end-to-end latency, median |
-  |---|---|---|---|
-  | without the model | 612 ms (858) | 656 ms (935) | 1.30 s |
-  | with the model | 640 ms (798) | 686 ms (1,024) | 1.29 s |
-  | difference | **+28 ms** | **+30 ms** | none |
+  | Q1 at 1,000 posts/s | run 1: median (p90) | run 2: median (p90) |
+  |---|---|---|
+  | without the model | 612 ms (858) | 656 ms (935) |
+  | with the model | 640 ms (798) | 686 ms (1,024) |
+  | difference | **+28 ms** | **+30 ms** |
 
   The model adds about 30 ms (1.5 % of the 2 s trigger). Between the two runs the time changes by 40 ms, more
-  than the model adds, and the end-to-end latency stays the same.
+  than the model adds. (`latency_ms` cannot show the cost of the model: Q1 takes that timestamp before LSH and the model run.)
 * **Spread features tested** (`features=spread|both`, `SpreadFeatures.scala`): retweets and replies in the first hour,
   from the ArCOV19 propagation networks (the tweet time is inside the Twitter id: `(id >> 22) + 1288834974657`).
   Spread alone: AUC 0.521 (≈ random); text + spread: 0.714 (no gain). In this data false tweets do not spread faster
