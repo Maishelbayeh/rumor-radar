@@ -1,0 +1,423 @@
+\documentclass[sigconf]{acmart}
+
+\settopmatter{printacmref=false}
+\renewcommand\footnotetextcopyrightpermission[1]{}
+\pagestyle{plain}
+\acmConference[Rumor Radar]{Big Data Analytics (489124) Course Project Demo}{December 2026}{An-Najah National University, Nablus, Palestine}
+\acmYear{2026}
+\copyrightyear{2026}
+\acmPrice{}
+\acmISBN{}
+\acmDOI{}
+
+\usepackage{tikz}
+\usepackage{booktabs}
+\usepackage{graphicx}
+
+% Footnote with no marker, used on page 1 for the repository and video links.
+\newcommand\blfootnote[1]{%
+  \begingroup
+  \renewcommand\thefootnote{}\footnote{#1}%
+  \addtocounter{footnote}{-1}%
+  \endgroup
+}
+
+\begin{document}
+
+\title{Rumor Radar: Streaming Detection of Recycled Arabic Rumors and Spread Monitoring}
+
+\author{Mai Shelbayeh}
+\affiliation{%
+  \institution{An-Najah National University}
+  \city{Nablus}
+  \country{Palestine}
+}
+
+\begin{abstract}
+During crises, false claims keep circulating on Arabic social media, often reworded, long after
+fact-checkers have already debunked them. Fact-checkers and newsroom editors need a running answer,
+for every new post, to three questions: does it repeat a claim that is already debunked, does it
+look like a new rumor, and which claims are spreading fastest right now. Rumor Radar answers all
+three in a streaming big-data pipeline. Posts flow through Kafka into two Spark Structured Streaming
+queries that normalize Arabic text, skip reposts with a Bloom filter, match each post against 6,222
+claims already debunked by Arabic fact-checking sites with MinHash LSH, score the posts that match
+nothing with an offline-trained logistic-regression rumor model, and track, per claim, the number of
+distinct spreading accounts with HyperLogLog inside a windowed, watermarked aggregation. Results are
+stored in MongoDB and shown in a Streamlit dashboard. In the demo, a visitor pastes a reworded rumor
+and watches it get matched to its debunk, reposts the same text to see it skipped, and launches a
+rumor wave that crosses an adjustable alert threshold, all against the live, running pipeline.
+\end{abstract}
+
+\maketitle
+\blfootnote{Repository: \url{https://github.com/Maishelbayeh/rumor-radar} \quad
+Demo video: \url{VIDEO_URL}}
+
+\section{Introduction}
+
+In a crisis, a false claim is rarely debunked once and gone. Arabic fact-checking sites such as
+Misbar, Fatabyyano, FactuelAFP, Verify-sy and Maharat-news publish a debunk for a specific wording of
+a claim, but the same claim keeps reappearing in new wordings, and a brand-new rumor has, by
+definition, no existing debunk to compare against. A fact-checker or a newsroom editor watching a live
+social-media stream needs a running signal for three different questions: is this new post the same
+recycled claim as something already debunked, does an unmatched post still look enough like a rumor to
+deserve a human look, and, among the claims already being tracked, which ones are right now reaching
+the most distinct accounts, as opposed to being repeated loudly by one or two of them.
+
+None of the three questions can be answered by comparing every post against every known claim
+exactly, at the volumes the brief targets. At 1,000 posts/s against the 6,222 claims in AraFacts,
+exact pairwise comparison is $1{,}000 \times 6{,}222 \approx 6.2$ million comparisons per second,
+before any text similarity is even computed. Counting the distinct accounts that posted about a claim
+in a sliding window exactly needs one growing set of account ids kept in memory per (claim, window)
+pair, for as long as the stream runs. Checking whether an account just posted the same text again
+exactly needs every (account, text) pair ever seen, also unbounded. Rumor Radar replaces each of
+these three exact computations with a probabilistic data structure sized from an accepted error
+(MinHash LSH, HyperLogLog, a Bloom filter), and falls back to an exact computation only on the small
+set of candidates the structure selects.
+
+The contributions a visitor can directly see during the live demo are:
+\begin{itemize}
+  \item a reworded version of a debunked claim, pasted into the dashboard, matched end-to-end
+  (Kafka~$\rightarrow$ Spark~$\rightarrow$ MongoDB~$\rightarrow$ dashboard) to the AraFacts claim it
+  was reworded from, with its debunk link and similarity score, in about a second, while the system
+  only ever compares it against a handful of candidate claims instead of all 6,222;
+  \item the same text, reposted by the same account, caught and skipped by the Bloom filter and never
+  counted as spread, while the same text from a \emph{different} account is kept and moves a claim's
+  marker on the live radar towards its alert ring as the count of distinct accounts grows;
+  \item a dashboard slider (the similarity threshold, the likely-rumor threshold, or the alert
+  threshold) dragged while the stream keeps running, changing which of the \emph{next} posts become
+  known rumors, review candidates or alerts, with nothing restarted.
+\end{itemize}
+
+\section{System Overview}
+
+\begin{figure*}
+  \centering
+  \resizebox{\textwidth}{!}{%
+  \begin{tikzpicture}[every node/.style={draw, rectangle, align=center, font=\scriptsize, inner sep=3pt},
+                       >=Stealth, thick]
+    % nodes
+    \node (rep)  at (0,6)   {Python replayer\\(ArCOV19 tweets,\\50--2{,}000 posts/s)};
+    \node (post) at (4.2,6) {Kafka \texttt{posts}\\6 partitions, key\\\texttt{author\_id}};
+    \node (q1)   at (8.4,6) {\textbf{Q1Ingest}\\normalize $\to$ Bloom filter\\$\to$ MinHash LSH $\to$\\rumor model (Spark,\\trigger 2 s)};
+    \node (mpost) at (8.4,4) {MongoDB\\\texttt{posts}};
+    \node (mat)  at (12.8,6) {Kafka \texttt{matched}\\3 partitions, key\\\texttt{claim\_id}};
+    \node (q2)   at (12.8,4) {\textbf{Q2Windows}\\window 10/1 min,\\watermark 5 min,\\HyperLogLog (Spark,\\trigger 5 s, stateful)};
+    \node (mwin) at (12.8,2) {MongoDB\\\texttt{claim\_windows}};
+    \node (alert) at (16.6,4) {Kafka \texttt{alerts} +\\MongoDB \texttt{alerts}};
+    \node (batch) at (4.2,2) {\textbf{BatchAnalytics}\\(Spark SQL over\\MongoDB)};
+    \node (ins)  at (4.2,0) {MongoDB\\\texttt{insights}};
+    \node (dash) at (10.6,0) {\textbf{Dashboard} (Streamlit, reads MongoDB only;\\Live, Follow a post, Architecture, Insights,\\Machine learning, Approx vs exact)};
+    % flow
+    \draw[->] (rep) -- (post);
+    \draw[->] (post) -- (q1);
+    \draw[->] (q1) -- (mpost);
+    \draw[->] (q1) -- (mat);
+    \draw[->] (mat) -- (q2);
+    \draw[->] (q2) -- (mwin);
+    \draw[->] (q2) -- (alert);
+    \draw[->] (mpost) -- (batch);
+    \draw[->] (mwin.west) -- ++(-2,0) |- (batch.north);
+    \draw[->] (batch) -- (ins);
+    \draw[->] (mpost.south) |- (dash.west);
+    \draw[->] (mwin.south) |- (dash.north);
+    \draw[->] (alert.south) |- (dash.east);
+    \draw[->] (ins) -- (dash);
+    % control loop
+    \draw[->, dashed] (dash.north) .. controls (6,1) and (0,4) .. (rep.south)
+      node[midway, draw=none, fill=none, font=\tiny] {rate, burst};
+    \draw[->, dashed] (dash.north) .. controls (9,3) .. (q1.south)
+      node[midway, draw=none, fill=none, font=\tiny] {MongoDB \texttt{settings}: thresholds};
+  \end{tikzpicture}}
+  \caption{Architecture: Kafka topics \texttt{posts} (6 partitions, key \texttt{author\_id}) and
+  \texttt{matched} (3 partitions, key \texttt{claim\_id}) decouple the two Spark Structured Streaming
+  queries; both read their thresholds from MongoDB \texttt{settings} on every micro-batch (dashed), so
+  a dashboard slider changes behaviour without a restart.}
+  \label{fig:architecture}
+\end{figure*}
+
+Figure~\ref{fig:architecture} shows the pipeline. The Python replayer turns the ArCOV19-Rumors tweets
+into a live stream (50--2,000 posts/s, changeable while it runs), simulating 5,000 author accounts
+(a few post a lot, most post rarely), 20\% share events from a different account, 5\% late events to
+exercise the watermark, and on-demand bursts of $N$ reworded copies of one claim from $N$ accounts
+within 30 seconds.
+
+\textbf{Kafka.} Topic \texttt{posts} has 6 partitions keyed by \texttt{author\_id}: every post of one
+account lands in the same partition and stays in order, and load spreads over thousands of accounts
+across the 6 partitions. Topic \texttt{matched} has 3 partitions keyed by \texttt{claim\_id}: all
+matches of one claim land in one partition, which is what the per-claim aggregation in Q2 needs.
+Topic \texttt{alerts} carries the few alert messages any other service could subscribe to.
+
+\textbf{Q1 (Q1Ingest).} Every 2 seconds, Q1 takes the new Kafka messages as one micro-batch (inside
+\texttt{foreachBatch}, so it is a normal, cacheable DataFrame), parses the JSON, normalizes the Arabic
+text (Unicode NFKC, Arabic-Indic digits, link/mention removal, tashkeel/tatweel removal, letter
+unification, repeated-letter folding), checks a Bloom filter keyed on
+\texttt{xxhash64(author\_id, text\_norm)} to catch reposts, matches the rest against the 6,222 AraFacts
+claims with MinHash LSH followed by exact Jaccard on the candidates, and scores the posts that matched
+nothing with the rumor model. Every post is written to MongoDB \texttt{posts}; only posts that matched
+a known claim (\texttt{status = known\_rumor}) are also published to Kafka \texttt{matched}, so the LSH
+matching runs exactly once per post.
+
+\textbf{Q2 (Q2Windows, stateful).} Q2 reads only Kafka \texttt{matched} and, per claim, aggregates
+counts and HyperLogLog-estimated distinct accounts in 10-minute windows sliding every minute, with a
+5-minute watermark on event time, in \texttt{update} output mode, upserting each window into MongoDB
+\texttt{claim\_windows} through \texttt{foreachBatch} every 5 seconds. When a window's distinct-account
+estimate reaches a threshold read from MongoDB \texttt{settings}, Q2 writes an alert to Kafka
+\texttt{alerts} and MongoDB \texttt{alerts}.
+
+\textbf{MongoDB schema.} Written through the MongoDB Spark Connector. The match result
+(\texttt{claim\_id}, \texttt{similarity}, \texttt{claim\_label}) is \emph{embedded} inside each
+document in \texttt{posts}, because it belongs to that post alone and the dashboard always needs it
+together with the post; the claim itself (text, debunk link) is \emph{referenced} by \texttt{claim\_id}
+in a separate \texttt{claims} collection, because 6,222 claims are shared by many posts and copying
+the claim text into every post would waste space and could drift out of date. The unique index on
+\texttt{claim\_windows\{claim\_id: 1, window\_start: 1\}} is what the dashboard's spread-curve query
+relies on; \texttt{posts\{processed\_at: -1\}} serves the latest-decisions and status-count queries.
+
+\textbf{Dashboard.} A Streamlit app that only reads MongoDB (never Kafka or Spark directly, except to
+publish a post for \emph{Follow a post}), organized in six pages: \emph{Live} (the spreading-claims
+radar and ranking), \emph{Follow a post} (paste a text, watch every pipeline step), \emph{Architecture}
+(the data flow with live numbers), \emph{Insights} (Spark SQL findings on demand), \emph{Machine
+learning} (what the rumor model adds and costs), and \emph{Approx vs exact} (the three probabilistic
+structures against their exact counterparts).
+
+\section{Key Techniques}
+
+\textbf{Windowed, watermarked spread aggregation (Q2).} The window is 10 minutes because a burst of a
+recycled rumor lasts minutes, not hours; the slide is 1 minute so an editor sees a fresh number every
+minute instead of waiting ten; the watermark is 5 minutes on \texttt{event\_time} because replayed
+posts can arrive a few minutes late (the replayer injects 5\% late events) and a 5-minute bound lets
+Spark drop state for windows older than that, keeping memory bounded instead of growing forever.
+\texttt{update} output mode is used, not \texttt{complete} or \texttt{append}, because the dashboard
+needs the \emph{current} count of a window that is still open, not only windows that have closed.
+\texttt{foreachBatch} is the sink because the MongoDB Spark Connector has no native streaming upsert of
+aggregates; inside \texttt{foreachBatch} every window becomes one document (\texttt{\_id =
+claim\_id|window\_start}) that is replaced as it grows, rather than appended as duplicates.
+
+\textbf{MinHash LSH ($b=20$, $r=4$).} Comparing a post against all 6,222 claims does not scale (6.2
+million comparisons/s at 1,000 posts/s). Each normalized text becomes a set of distinct words (common
+Arabic stop words and 1-letter words removed); Spark ML's \texttt{MinHashLSH} turns each set into 80
+MinHash values. Grouping the 80 values into $b=20$ bands of $r=4$ and requiring only one band to match
+exactly gives a candidate probability $P(\text{candidate}) = 1-(1-J^r)^b$, whose steep rise sits near
+the threshold $(1/b)^{1/r} = (1/20)^{1/4} \approx 0.47$. Spark's \texttt{MinHashLSH} only supports
+$r=1$ (any single hash matching), so the $20{\times}4$ banding is done manually; the resulting
+band-to-claims lookup table (122,789 buckets) and the claims' word sets are broadcast once to every
+executor, so each post is matched locally against a handful of candidates, with no join or shuffle.
+Exact Jaccard is then computed only on those candidates, on average about 0.2 per post instead of
+6,222.
+
+\textbf{HyperLogLog ($\mathit{rsd}=0.02$).} The target relative standard deviation for distinct-account
+counts is 2\%. From $1.04/\sqrt{m} = 0.02$, $m \approx 2{,}704$ registers; Spark's
+\texttt{approx\_count\_distinct} rounds the precision up to a power of two,
+$p = \lceil 2\log_2(1.106/0.02)\rceil = 12 \Rightarrow m = 2^{12} = 4{,}096$ registers, for a real
+standard error of $1.04/\sqrt{4096} \approx 1.6\%$ at about 3.3 KB per (claim, window), instead of
+keeping every distinct account id.
+
+\textbf{Bloom filter ($n=10^6$, $p=1\%$).} From the accepted false-positive rate,
+$m = -n\ln p / (\ln 2)^2 = 9{,}585{,}059$ bits ($\approx$1.2 MB) and
+$k = (m/n)\ln 2 \approx 6.64 \to 7$ hash functions; Spark's \texttt{BloomFilter.create(n,p)} uses the
+same formulas. The key is \texttt{xxhash64(author\_id, text\_norm)}, so a repost from the \emph{same}
+account is skipped (not re-matched, not re-scored, not forwarded to Q2), but a share of the same text
+from a \emph{different} account is never dropped, because Q2 counts exactly those distinct accounts as
+spread.
+
+\textbf{Is the rumor model worth it?} LSH only knows claims already inside AraFacts; a logistic
+regression trained offline (text cues, split by claim so test claims are never seen in training) scores
+the rest. On 1,160 ArCOV19 tweets from 38 claims the training never saw (506 of which spread a false
+claim), LSH alone finds only 18 of them, because most are reworded enough or outside AraFacts'
+coverage; adding the model (flagging \texttt{likely\_rumor} at probability $\geq 0.7$) raises that to
+162, at a measured extra cost of about 40 ms per 2,000-post micro-batch (roughly 2\% of the 2-second
+trigger) when scoring is done with a broadcast sigmoid instead of Spark MLlib's
+\texttt{PipelineModel.transform}.
+
+\section{Performance Highlights}
+
+\begin{table}[t]
+  \centering
+  \caption{Each probabilistic structure against its exact counterpart, at the parameters used in the
+  running system.}
+  \label{tab:sketches}
+  \footnotesize
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    & \textbf{Exact} & \textbf{Approximate (used)} \\
+    \midrule
+    \multicolumn{3}{@{}l}{\textit{MinHash LSH, 10,146 posts $\times$ 6,222 claims, 16 cores}} \\
+    pairs compared & 63,128,412 & 2,139 (29,513$\times$ fewer) \\
+    time           & 5.8 s      & 1.3 s \\
+    memory         & 6.6 MB (claim sets) & $+$20.9 MB (band table) \\
+    recall ($J\!\geq\!0.5$) & 1.000 & 0.975 \\
+    precision      & 1.000      & 1.000 \\
+    \midrule
+    \multicolumn{3}{@{}l}{\textit{HyperLogLog, 1{,}000{,}000 distinct accounts, $\mathit{rsd}=0.02$}} \\
+    error          & --         & $+1.19\%$ (expected $\pm1.63\%$) \\
+    memory         & 97.5 MB    & 3.3 KB \\
+    time           & 1,588 ms   & 391 ms \\
+    \midrule
+    \multicolumn{3}{@{}l}{\textit{Bloom filter, $n=1{,}000{,}000$, target $p=1\%$}} \\
+    measured FPR   & 0\% (0 false neg.\ either way) & 1.004\% \\
+    memory         & 60.1 MB (HashSet) & 1.20 MB \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Table~\ref{tab:sketches} compares each structure with its exact counterpart, all from
+\texttt{EvaluateSketches}. Across all 10,146 posts, HyperLogLog counts, and Bloom-filter checks in
+this project, no structure produced a false negative: LSH's 0.975 recall and Bloom's 1.004\% false
+positives are the only approximation error, and both fall inside or near the parameters they were
+sized for.
+
+\begin{table}[t]
+  \centering
+  \caption{Q1+Q2 throughput and end-to-end latency (replayer sent $\to$ Q1 decided), one JVM, three
+  input rates, 90 s each.}
+  \label{tab:throughput}
+  \footnotesize
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    rate & Q1 batch, median (p90) & Q1 posts/batch & Q2 batch, median (p90) & e2e latency \\
+    \midrule
+    100/s   & 602 ms (926)   & 197   & 945 ms (1,049)   & 1.25 s \\
+    300/s   & 693 ms (852)   & 597   & 1,099 ms (1,210) & 1.29 s \\
+    1,000/s & 923 ms (1,203) & 1,968 & 1,303 ms (1,575) & 1.37 s \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Table~\ref{tab:throughput} shows that both queries keep up with their trigger (Q1: 2 s, Q2: 5 s) at all
+three rates the brief asks for; latency grows only slowly with rate, from 1.25 s at 100 posts/s to
+1.37 s at 1,000 posts/s.
+
+\section{Demonstration Scenarios}
+
+\textbf{Scenario 1 — a reworded, already-debunked rumor.} On the \emph{Follow a post} page, the
+visitor pastes a post reading, in translation, roughly ``Breaking: a country declares nuclear war on
+the US and threatens to wipe out Washington, accusing it of spreading the coronavirus. Share this.''
+The page shows, live, the normalized text, the Bloom-filter check (not a repost), the words shared
+with the closest AraFacts claim, and the exact Jaccard on the LSH candidates (0.84 in the repository's
+recorded run), landing on claim \texttt{MIS\_166} (label \emph{False}, debunked by Misbar) with status
+\texttt{known\_rumor} and its debunk link, about 1.3 seconds after the post is sent. \emph{What the
+visitor learns:} the match is not a keyword lookup; it is reconstructed, step by step, from the same
+normalization and similarity the stream uses on every post.
+
+\textbf{Scenario 2 — a repost does not count as spread.} The visitor sends the same text twice from
+the same simulated account. The second copy is marked \texttt{duplicate} by the Bloom filter and never
+reaches the LSH matcher, the model, or Q2. The visitor then sends the identical text from a
+\emph{different} account; this copy is processed and counted normally. \emph{What the visitor learns:}
+one noisy voice repeating itself is filtered out before it is ever compared to a claim, but the system
+still counts every \emph{distinct} voice that repeats the same claim, which is what ``spreading'' means
+for Q2.
+
+\textbf{Scenario 3 — a rumor wave, an alert, and the threshold slider.} The visitor clicks
+\emph{Launch a rumor wave} to send $N$ reworded copies of one claim from $N$ different simulated
+accounts within 30 seconds (the repository's recorded run used 200 copies of claim \texttt{AFP\_376}).
+On \emph{Live}, the claim's marker on the radar moves toward the centre as the HyperLogLog-estimated
+distinct-account count rises inside its 10-minute/1-minute window, and one alert appears once that
+count reaches the threshold. The visitor then drags \emph{Alert at this many accounts in 10 min} up or
+down; because Q2 re-reads this threshold from MongoDB \texttt{settings} every micro-batch, the very
+next windows alert at the new threshold with nothing restarted. \emph{What the visitor learns:} the
+alert is not a fixed rule baked into the code, but a live setting the stream obeys on the next batch.
+
+\emph{A screenshot of the dashboard, with the controls and views named above, belongs here; see
+Figure~\ref{fig:screenshot}.}
+
+\begin{figure}[t]
+  \centering
+  \fbox{\begin{minipage}[c][5cm][c]{0.9\linewidth}
+    \centering\footnotesize
+    [Screenshot placeholder --- replace this box with an annotated screenshot of the\\
+    \emph{Live} and/or \emph{Follow a post} page before submission, keeping callouts\\
+    \textcircled{\scriptsize 1}--\textcircled{\scriptsize 5} below in the same positions.]
+  \end{minipage}}
+  \caption{The dashboard during Scenario 3: \textcircled{\scriptsize 1}~the \emph{Same rumor if
+  similarity is at least} slider, \textcircled{\scriptsize 2}~the live radar (a claim's marker moves
+  toward the centre as distinct accounts grow, a red ring marks the alert level),
+  \textcircled{\scriptsize 3}~the ranking of spreading claims with their debunk links,
+  \textcircled{\scriptsize 4}~the \emph{Launch a rumor wave} control, \textcircled{\scriptsize 5}~the
+  \emph{Alert at this many accounts in 10 min} slider and the alert banner it produces.}
+  \label{fig:screenshot}
+\end{figure}
+
+\section{Related Work}
+
+MinHash~\cite{broder1997} estimates Jaccard similarity between sets without comparing all pairs;
+Rumor Radar uses it, through Spark ML's single-hash \texttt{MinHashLSH} with a manual $b{=}20,r{=}4$
+banding on top, to find candidate debunked claims for a live Arabic post rather than near-duplicate
+static web pages. HyperLogLog~\cite{flajolet2007} and its engineering refinements~\cite{heule2013}
+estimate set cardinality in a fixed, small register array; here it estimates \emph{distinct spreading
+accounts per claim inside a sliding, watermarked window} of a running stateful streaming query, not a
+single static count. The Bloom filter~\cite{bloom1970} answers approximate set membership in bounded
+memory; it is applied here to (account, normalized-text) pairs to distinguish a repost from a genuine
+new spreader, with $n$ and $p$ chosen from the stream's expected scale rather than from a web-scale
+corpus. Spark SQL~\cite{armbrust2015} and Structured Streaming~\cite{armbrust2018} are the batch and
+streaming engines this system is built directly on: \texttt{BatchAnalytics} is Spark SQL over data the
+streaming queries wrote to MongoDB, and Q1/Q2 are Structured Streaming queries using exactly the
+micro-batch, watermark and \texttt{foreachBatch} model those papers describe, rather than a
+hand-rolled streaming runtime. AraFacts~\cite{sheikhali2021} supplies the 6,222 debunked claims LSH
+matches against, and ArCOV19-Rumors~\cite{haouari2021} supplies both the labeled tweets the rumor
+model is trained and evaluated on and the text the replayer streams. Rumor Radar's contribution is not
+a new algorithm for any one of these techniques, but connecting them end to end over a live stream, so
+that a newly arriving post is linked back to a known debunk, triaged for human review when it is not,
+and tracked for how many distinct accounts are spreading it, continuously and at the rates a real
+social platform produces.
+
+\section*{Acknowledgment of AI Use}
+
+AI assistance (Claude, via Claude Code) was used for parts of this project's code, its evaluation
+scripts, and this paper; every generated piece was run, read and checked by the author before being
+committed. A dated log of what the AI helped with and what was checked is kept in
+\texttt{docs/ai\_usage.md} in the repository.
+
+\begin{thebibliography}{9}
+
+\bibitem{broder1997}
+Andrei Z. Broder. 1997.
+On the resemblance and containment of documents.
+In \textit{Proceedings of Compression and Complexity of Sequences 1997 (SEQUENCES'97)}. IEEE, 21--29.
+
+\bibitem{flajolet2007}
+Philippe Flajolet, \'{E}ric Fusy, Olivier Gandouet, and Fr\'{e}d\'{e}ric Meunier. 2007.
+HyperLogLog: the analysis of a near-optimal cardinality estimation algorithm.
+In \textit{Proceedings of the 2007 International Conference on Analysis of Algorithms (AofA'07)}.
+Discrete Mathematics and Theoretical Computer Science, 127--146.
+
+\bibitem{heule2013}
+Stefan Heule, Marc Nunkesser, and Alexander Hall. 2013.
+HyperLogLog in practice: algorithmic engineering of a state of the art cardinality estimation
+algorithm.
+In \textit{Proceedings of the 16th International Conference on Extending Database Technology
+(EDBT'13)}. ACM, 683--692.
+
+\bibitem{bloom1970}
+Burton H. Bloom. 1970.
+Space/time trade-offs in hash coding with allowable errors.
+\textit{Commun. ACM} 13, 7 (1970), 422--426.
+
+\bibitem{armbrust2015}
+Michael Armbrust, Reynold S. Xin, Cheng Lian, Yin Huai, Davies Liu, Joseph K. Bradley, Xiangrui Meng,
+Tomer Kaftan, Michael J. Franklin, Ali Ghodsi, and Matei Zaharia. 2015.
+Spark SQL: relational data processing in Spark.
+In \textit{Proceedings of the 2015 ACM SIGMOD International Conference on Management of Data
+(SIGMOD'15)}. ACM, 1383--1394.
+
+\bibitem{armbrust2018}
+Michael Armbrust, Tathagata Das, Joseph Torres, Burak Yavuz, Shixiong Zhu, Reynold Xin, Ali Ghodsi,
+Ion Stoica, and Matei Zaharia. 2018.
+Structured streaming: a declarative API for real-time applications in Apache Spark.
+In \textit{Proceedings of the 2018 International Conference on Management of Data (SIGMOD'18)}. ACM,
+601--613.
+
+\bibitem{sheikhali2021}
+Zien Sheikh Ali, Watheq Mansour, Tamer Elsayed, and Abdulaziz Al-Ali. 2021.
+AraFacts: the first large Arabic dataset of naturally occurring claims.
+In \textit{Proceedings of the Sixth Arabic Natural Language Processing Workshop (WANLP 2021)}.
+Association for Computational Linguistics, 231--236.
+
+\bibitem{haouari2021}
+Fatima Haouari, Maram Hasanain, Reem Suwaileh, and Tamer Elsayed. 2021.
+ArCOV19-Rumors: Arabic COVID-19 Twitter dataset for misinformation detection.
+In \textit{Proceedings of the Sixth Arabic Natural Language Processing Workshop (WANLP 2021)}.
+Association for Computational Linguistics.
+
+\end{thebibliography}
+
+\end{document}
