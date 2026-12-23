@@ -626,9 +626,10 @@ bash spark/submit.sh rumorradar.BatchAnalytics                    # hll_check ->
 | `dashboard/app.py` | Streamlit dashboard: frame and controls (step 13) |
 | `dashboard/app_pages/`, `dashboard/ui/` | the six pages; the radar and the architecture drawing (JavaScript) |
 | `dashboard/rr.py`, `dashboard/widgets.py` | MongoDB / Kafka / replayer helpers; Python side of the two drawings |
+| `dashboard/README.md` | every page, control and number of the dashboard, explained |
 | `evaluation/` | benchmark script, figure script, results (CSV + PNG) |
-| `docs/` | course brief, proposal, AI-usage log |
-| `paper/` | demo paper (LaTeX, ACM sigconf) |
+| `docs/` | the approved proposal, AI-usage log |
+| `paper/` | demo paper (LaTeX, ACM sigconf) and its figure, with the script that captures it |
 
 ## 11. Data
 
