@@ -10,7 +10,6 @@
 \acmISBN{}
 \acmDOI{}
 
-\usepackage{tikz}
 \usepackage{booktabs}
 \usepackage{graphicx}
 
@@ -92,46 +91,15 @@ The contributions a visitor can directly see during the live demo are:
 
 \begin{figure*}
   \centering
-  \resizebox{\textwidth}{!}{%
-  \begin{tikzpicture}[every node/.style={draw, rectangle, align=center, font=\scriptsize, inner sep=3pt},
-                       >=Stealth, thick]
-    % nodes
-    \node (rep)  at (0,6)   {Python replayer\\(ArCOV19 tweets,\\50--2{,}000 posts/s)};
-    \node (post) at (4.2,6) {Kafka \texttt{posts}\\6 partitions, key\\\texttt{author\_id}};
-    \node (q1)   at (8.4,6) {\textbf{Q1Ingest}\\normalize $\to$ Bloom filter\\$\to$ MinHash LSH $\to$\\rumor model (Spark,\\trigger 2 s)};
-    \node (mpost) at (8.4,4) {MongoDB\\\texttt{posts}};
-    \node (mat)  at (12.8,6) {Kafka \texttt{matched}\\3 partitions, key\\\texttt{claim\_id}};
-    \node (q2)   at (12.8,4) {\textbf{Q2Windows}\\window 10/1 min,\\watermark 5 min,\\HyperLogLog (Spark,\\trigger 5 s, stateful)};
-    \node (mwin) at (12.8,2) {MongoDB\\\texttt{claim\_windows}};
-    \node (alert) at (16.6,4) {Kafka \texttt{alerts} +\\MongoDB \texttt{alerts}};
-    \node (batch) at (4.2,2) {\textbf{BatchAnalytics}\\(Spark SQL over\\MongoDB)};
-    \node (ins)  at (4.2,0) {MongoDB\\\texttt{insights}};
-    \node (dash) at (10.6,0) {\textbf{Dashboard} (Streamlit, reads MongoDB only;\\Live, Follow a post, Architecture, Insights,\\Machine learning, Approx vs exact)};
-    % flow
-    \draw[->] (rep) -- (post);
-    \draw[->] (post) -- (q1);
-    \draw[->] (q1) -- (mpost);
-    \draw[->] (q1) -- (mat);
-    \draw[->] (mat) -- (q2);
-    \draw[->] (q2) -- (mwin);
-    \draw[->] (q2) -- (alert);
-    \draw[->] (mpost) -- (batch);
-    \draw[->] (mwin.west) -- ++(-2,0) |- (batch.north);
-    \draw[->] (batch) -- (ins);
-    \draw[->] (mpost.south) |- (dash.west);
-    \draw[->] (mwin.south) |- (dash.north);
-    \draw[->] (alert.south) |- (dash.east);
-    \draw[->] (ins) -- (dash);
-    % control loop
-    \draw[->, dashed] (dash.north) .. controls (6,1) and (0,4) .. (rep.south)
-      node[midway, draw=none, fill=none, font=\tiny] {rate, burst};
-    \draw[->, dashed] (dash.north) .. controls (9,3) .. (q1.south)
-      node[midway, draw=none, fill=none, font=\tiny] {MongoDB \texttt{settings}: thresholds};
-  \end{tikzpicture}}
-  \caption{Architecture: Kafka topics \texttt{posts} (6 partitions, key \texttt{author\_id}) and
+  \includegraphics[width=\textwidth]{figures/architecture.png}
+  \caption{Architecture, drawn live by the dashboard's \emph{Architecture} page (the numbers are a
+  running session). Kafka topics \texttt{posts} (6 partitions, key \texttt{author\_id}) and
   \texttt{matched} (3 partitions, key \texttt{claim\_id}) decouple the two Spark Structured Streaming
-  queries; both read their thresholds from MongoDB \texttt{settings} on every micro-batch (dashed), so
-  a dashboard slider changes behaviour without a restart.}
+  queries: Q1 normalises each post, drops reposts with a Bloom filter, matches it to a debunked claim
+  with MinHash LSH and scores the rest with the rumor model; Q2 counts distinct accounts per claim and
+  window with HyperLogLog and raises alerts. Everything is written to MongoDB, which the dashboard and
+  the Spark SQL batch job read; both queries read their thresholds from MongoDB \texttt{settings} on
+  every micro-batch, so a dashboard slider changes behaviour without a restart.}
   \label{fig:architecture}
 \end{figure*}
 
