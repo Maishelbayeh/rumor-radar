@@ -24,8 +24,8 @@ def ranking(claims, limit):
         doc = rr.claim(c["_id"])
         hot = c["accounts"] >= limit
         rows.append(f"""
-        <div class="row">
-          <span class="rank {'hot' if hot else ''}">{i}</span>
+        <div class="rr-rank">
+          <span class="n {'hot' if hot else ''}">{i}</span>
           <div class="body">
             <div class="text" dir="rtl" lang="ar">{rr.esc(doc.get('claim'))}</div>
             <div class="bar"><i style="width:{100 * c['accounts'] / scale:.1f}%" class="{'hot' if hot else ''}"></i>
@@ -34,20 +34,7 @@ def ranking(claims, limit):
               · <a href="{rr.esc(doc.get('source_url'))}" target="_blank" rel="noopener">debunked by {rr.esc(doc.get('source'))}</a></div>
           </div>
         </div>""")
-    st.html("""<style>
-      .row{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid #e3e8ec}
-      .rank{flex:none;width:26px;height:26px;border-radius:50%;background:#3c5a78;color:#fff;font-weight:600;
-            display:grid;place-items:center;font-size:14px}
-      .rank.hot,.bar i.hot{background:#c5281c}
-      .body{flex:1;min-width:0}
-      .text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.6;font-weight:500}
-      .bar{position:relative;height:6px;background:#e8edf1;margin:8px 0 6px}
-      .bar i{position:absolute;inset:0 auto 0 0;background:#3c5a78}
-      .bar u{position:absolute;top:-3px;width:2px;height:12px;background:#17212b}
-      .meta{font-size:.82rem;color:#4d5964}
-      .al{color:#a81f15}
-      .meta a{color:#1d5fa8}
-    </style>""" + "".join(rows))
+    st.html("".join(rows))
 
 
 def incoming():
@@ -65,13 +52,8 @@ def incoming():
         elif p.get("rumor_prob") is not None:
             detail = f"p = {p['rumor_prob']:.2f}"
         rows.append(f"""<tr><td><i style="background:{colour}"></i>{name}</td><td>{detail}</td>
-                        <td class="txt" dir="rtl" lang="ar">{rr.esc(p['text'][:170])}</td></tr>""")
-    st.html("""<style>
-      .tape{width:100%;border-collapse:collapse;table-layout:fixed}
-      .tape td{padding:7px 10px 7px 0;border-bottom:1px solid #e3e8ec;font-size:.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .tape td:nth-child(1){width:118px;font-weight:600}.tape td:nth-child(2){width:120px;color:#4d5964}
-      .tape i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px}
-    </style><table class="tape">""" + "".join(rows) + "</table>")
+                        <td dir="rtl" lang="ar">{rr.esc(p['text'][:170])}</td></tr>""")
+    st.html('<table class="rr-tape">' + "".join(rows) + "</table>")
 
 
 def decisions_chart(batches):
@@ -102,10 +84,10 @@ def claim_details(claim_id):
         "grid": {"top": 40, "left": 8, "right": 90, "bottom": 4, "containLabel": True},
         "xAxis": {"type": "time"}, "yAxis": {"type": "value"},
         "series": [{"type": "line", "name": "Accounts", "encode": {"x": "window", "y": "Accounts"}, "showSymbol": False,
-                    "itemStyle": {"color": "#c5281c"},
+                    "itemStyle": {"color": rr.RED},
                     "markLine": {"symbol": "none", "data": [{"yAxis": limit, "name": f"alert: {limit}"}], "label": {"formatter": "{b}"}}},
                    {"type": "line", "name": "Posts", "encode": {"x": "window", "y": "Posts"}, "showSymbol": False,
-                    "itemStyle": {"color": "#3c5a78"}}],
+                    "itemStyle": {"color": rr.BLUE}}],
     }, height=300, alt=f"Accounts and posts per 10-minute window for claim {claim_id}")
     st.caption("Each point is one 10-minute window, at the minute it ends (UTC). The newest windows are still filling.")
     st.markdown("**How people reworded it**")
@@ -127,18 +109,22 @@ def board():
         rr.no_data("No posts in this run yet.")
         return
     claims = rr.spreading()
+    st.html(f'<div class="rr-dateline">{rr.utcnow():%d %B %Y &middot; %H:%M} UTC &middot; '
+            f'last 10 minutes &middot; alert at {limit} accounts</div>')
     st.header(headline(claims, limit), anchor=False)
 
     recent = batches[-15:]                                                  # the last ~30 seconds
     seconds = max(2.0, (recent[-1]["at"] - recent[0]["at"]).total_seconds())
     speed = sum(b["posts"] for b in recent[1:]) / seconds if len(recent) > 1 else recent[0]["posts"] / 2
-    k = st.columns(5)
-    k[0].metric("Posts checked", f"{total['posts']:,}", border=True)
-    k[1].metric("Posts per second", f"{speed:,.0f}" if rr.is_live() else "run ended", border=True)
-    k[2].metric("Known rumors caught", f"{total['known_rumor']:,}", border=True)
-    k[3].metric("Sent to review", f"{total['likely_rumor']:,}", border=True)
-    k[4].metric("Post to decision", f"{batches[-1]['latency_p50_ms'] / 1000:.1f} s", border=True,
-                help="Median of the last batch: from the moment the post was sent until Spark decided.")
+    cells = [(f"{total['posts']:,}", "posts checked", False),
+             (f"{speed:,.0f} / s" if rr.is_live() else "run ended", "arriving", False),
+             (f"{total['known_rumor']:,}", "known rumors", True),
+             (f"{total['likely_rumor']:,}", "sent to review", False),
+             (f"{batches[-1]['latency_p50_ms'] / 1000:.1f} s", "post to decision", False)]
+    st.html('<div class="rr-stats">' + "".join(
+        f'<div><b class="{"hot" if hot else ""}">{value}</b><span>{label}</span></div>'
+        for value, label, hot in cells) + "</div>")
+    st.caption("Totals for this run. Post to decision is the median of the last micro-batch.")
 
     left, right = st.columns([6, 5], gap="large")
     with left:

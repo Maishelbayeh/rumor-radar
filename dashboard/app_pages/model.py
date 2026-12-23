@@ -6,7 +6,7 @@ import streamlit as st
 
 import rr
 
-AMBER, INK, GRAY = "#d98a00", "#3c5a78", "#b4bec7"
+AMBER, INK, GRAY = rr.AMBER, rr.BLUE, "#c9c2b4"
 cost, value, curve = rr.csv("stage_cost.csv"), rr.csv("ml_value.csv"), rr.csv("ml_thresholds.csv")
 if cost is None or value is None or curve is None:
     st.info("Run `bash spark/submit.sh rumorradar.EvaluateModel` first.")
@@ -60,7 +60,7 @@ with left:
         "yAxis": {"type": "category", "show": False}, "xAxis": {"type": "value", "max": 2000, "name": "milliseconds of the 2-second trigger", "nameLocation": "middle", "nameGap": 28},
         "series": [{"type": "bar", "stack": "s", "name": n, "encode": {"x": n, "y": "batch"}, "barWidth": 44,
                     "itemStyle": {"color": c, "borderRadius": 0, "borderColor": "#ffffff", "borderWidth": 1}}
-                   for n, c in [(n, c) for n, _, c in parts] + [("Free time", "#eef2f5")]]},
+                   for n, c in [(n, c) for n, _, c in parts] + [("Free time", "#efeae0")]]},
         height=170, alt="Time of each step inside the two-second trigger; most of the trigger stays free")
     slow = ms["lsh+model_slow"] - ms["lsh"]
     st.caption(f"Median of {int(cost.rounds.iloc[0])} batches of 2,000 posts = 1,000 posts per second. The same model through Spark's own "
@@ -89,7 +89,7 @@ def live_cost():
         "grid": {"top": 40, "left": 8, "right": 24, "bottom": 4, "containLabel": True},
         "xAxis": {"type": "time"}, "yAxis": {"type": "value", "axisLabel": {"formatter": "%,d ms"}},
         "series": [{"type": "bar", "stack": "s", "name": n, "encode": {"x": "at", "y": n}, "barMaxWidth": 14, "itemStyle": {"color": c, "borderRadius": 0}}
-                   for n, c in [("Read and Bloom filter", GRAY), ("LSH and model", AMBER), ("Write to MongoDB", INK), ("Send to Q2", "#7fa1c4")]]},
+                   for n, c in [("Read and Bloom filter", GRAY), ("LSH and model", AMBER), ("Write to MongoDB", INK), ("Send to Q2", "#9db5cb")]]},
         height=260, key="live_cost", alt="Time of the last batches, split by step")
     st.caption("The trigger is 2,000 ms. While the bars stay under it, the stream keeps up.")
 

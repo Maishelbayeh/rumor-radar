@@ -8,7 +8,7 @@ import streamlit as st
 
 import rr
 
-INK, RED, GRAY = "#3c5a78", "#c5281c", "#b4bec7"
+INK, RED, GRAY = rr.BLUE, rr.RED, "#c9c2b4"
 GRID = {"top": 10, "left": 8, "right": 60, "bottom": 4, "containLabel": True}
 
 

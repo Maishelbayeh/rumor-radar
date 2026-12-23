@@ -21,20 +21,22 @@ import rr
 
 st.set_page_config(page_title="Rumor Radar", page_icon=":material/radar:", layout="wide")
 
+# Plain words in the navigation, like the section names on a front page: no icon on every item.
 page = st.navigation([
-    st.Page("app_pages/live.py", title="Live", icon=":material/radar:", default=True,
+    st.Page("app_pages/live.py", title="Live", default=True,
             help="Which debunked rumors are spreading right now, and the posts arriving."),
-    st.Page("app_pages/follow.py", title="Follow a post", icon=":material/route:",
+    st.Page("app_pages/follow.py", title="Follow a post",
             help="Send a post through Kafka and Spark and see what every step did to it."),
-    st.Page("app_pages/architecture.py", title="Architecture", icon=":material/account_tree:",
+    st.Page("app_pages/architecture.py", title="Architecture",
             help="The data flow with live numbers, and the event at every stage."),
-    st.Page("app_pages/insights.py", title="Insights", icon=":material/lightbulb:",
+    st.Page("app_pages/insights.py", title="Insights",
             help="Findings from the stored posts, the review queue, and past runs."),
-    st.Page("app_pages/model.py", title="Machine learning", icon=":material/model_training:",
+    st.Page("app_pages/model.py", title="Machine learning",
             help="Where the model sits, what it adds and what it costs."),
-    st.Page("app_pages/sketches.py", title="Approx vs exact", icon=":material/compare_arrows:",
+    st.Page("app_pages/sketches.py", title="Approx vs exact",
             help="MinHash LSH, HyperLogLog and the Bloom filter against exact methods."),
 ], position="top")
+rr.desk_css()
 
 try:
     all_runs = rr.runs()
@@ -63,12 +65,22 @@ if ids and st.session_state.get("newest_run") != ids[0]:
     st.session_state.newest_run = st.session_state.run = ids[0]
 
 with st.sidebar:
-    st.title("Rumor Radar", anchor=False)
+    # Masthead: the name of the desk, then the dateline — which run is on screen and whether it is live.
     live = rr.spark_live()
-    st.markdown(":green[:material/check_circle:] Spark is running" if live
-                else ":red[:material/error:] Spark is not running")
+    started = rr.run_doc().get("started_at")
+    st.html(f'''<div class="rr-masthead">
+      <div class="name">Rumor Radar</div><hr>
+      <div class="dek">Arabic rumor desk</div>
+      <div class="line"><i class="{"on" if live else ""}"></i>{"live" if live else "Spark is not running"}
+        &middot; {rr.esc(rr.run_id() or "no run")}
+        &middot; {started:%d %b %H:%M} UTC</div>
+    </div>''' if started else f'''<div class="rr-masthead">
+      <div class="name">Rumor Radar</div><hr>
+      <div class="dek">Arabic rumor desk</div>
+      <div class="line"><i></i>{"live" if live else "Spark is not running"} &middot; no run yet</div>
+    </div>''')
 
-    st.button("New run", icon=":material/restart_alt:", type="primary", width="stretch", on_click=open_new_run,
+    st.button("New run", type="primary", width="stretch", on_click=open_new_run,
               disabled=not live,
               help="Creates new MongoDB collections, empties the windows and the Bloom filter, and streams the data again.")
     if st.session_state.pop("run_error", False):
@@ -83,13 +95,13 @@ with st.sidebar:
     rate = st.number_input("Posts per second", 10, 2000, 100, 50, key="rate",
                            on_change=lambda: rr.send_control(f"rate {st.session_state.rate}"))
     if flowing:
-        st.button("Stop the stream", icon=":material/stop:", width="stretch", on_click=rr.send_control, args=("quit",))
+        st.button("Stop the stream", width="stretch", on_click=rr.send_control, args=("quit",))
     else:
-        st.button("Start the stream", icon=":material/play_arrow:", width="stretch", on_click=rr.start_replayer, args=(rate,),
+        st.button("Start the stream", width="stretch", on_click=rr.start_replayer, args=(rate,),
                   disabled=not live)
     size = st.slider("Rumor wave: accounts", 50, 500, 200, 50,
                      help="One debunked claim, reworded differently by this many accounts within 30 seconds.")
-    st.button("Launch a rumor wave", icon=":material/campaign:", width="stretch", disabled=not flowing,
+    st.button("Launch a rumor wave", width="stretch", disabled=not flowing,
               on_click=rr.send_control, args=(f"burst {size}",))
 
     st.divider()

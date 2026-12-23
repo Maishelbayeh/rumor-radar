@@ -58,18 +58,18 @@ def fill(kind):
 
 
 CSS = """<style>
-  .st{display:grid;grid-template-columns:150px 1fr;gap:24px;padding:18px 0;border-top:1px solid #d5dce2}
-  .st h4{margin:0;font-size:1rem;font-weight:600}.st h4+p{margin:4px 0 0;font-size:.82rem;color:#4d5964}
-  .st pre{margin:0;font-family:'IBM Plex Mono',Consolas,monospace;font-size:.8rem;line-height:1.6;white-space:pre-wrap;background:#f1f4f6;padding:12px}
+  .st{display:grid;grid-template-columns:150px 1fr;gap:24px;padding:18px 0;border-top:1px solid #ddd5c5}
+  .st h4{margin:0;font-size:1rem;font-weight:600}.st h4+p{margin:4px 0 0;font-size:.82rem;color:#6b655a}
+  .st pre{margin:0;font-family:'IBM Plex Mono',Consolas,monospace;font-size:.8rem;line-height:1.6;white-space:pre-wrap;background:#f1ece1;padding:12px}
   .ar{direction:rtl;line-height:2;font-size:1.05rem}
-  .ar mark{background:#f9d9d5;color:inherit;padding:1px 4px}.ar s{color:#6b7680;text-decoration:none}
-  .k{color:#4d5964;font-size:.82rem;margin:10px 0 2px}
-  .lanes{display:flex;gap:6px}.lanes span{flex:1;padding:8px 0;text-align:center;background:#e8edf1;font-size:.82rem;color:#4d5964}
-  .lanes span.on{background:#16324f;color:#fff;font-weight:600}
+  .ar mark{background:#f3ddd6;color:inherit;padding:1px 4px}.ar s{color:#8a8375;text-decoration:none}
+  .k{color:#6b655a;font-size:.82rem;margin:10px 0 2px}
+  .lanes{display:flex;gap:6px}.lanes span{flex:1;padding:8px 0;text-align:center;background:#eee9de;font-size:.82rem;color:#6b655a}
+  .lanes span.on{background:#1f1c17;color:#fbf9f5;font-weight:600}
   .w{display:grid;grid-template-columns:1fr 130px 1fr;align-items:center;gap:8px;font-size:.88rem;padding:2px 0}
   .w b{font-weight:500;text-align:center}.w div{height:12px;display:flex}.w .l{justify-content:flex-end}
-  .w .l i{background:#8b96a1}.w .r i{background:#d98a00}.w i{display:block;height:12px}
-  .big{font-size:1.5rem;font-weight:600}
+  .w .l i{background:#9b9382}.w .r i{background:#a96f00}.w i{display:block;height:12px}
+  .big{font-family:Newsreader,Georgia,serif;font-size:1.7rem;font-weight:500}
 </style>"""
 
 
@@ -82,7 +82,7 @@ def show(msg, doc, seconds):
     match, post_words = doc.get("match") or {}, words_of(doc["text_norm"])
     claim = rr.claim(match["claim_id"]) if match else {}
     with st.container(border=True):
-        st.html(f'<div class="big" style="color:{colour if doc["status"] != "likely_rumor" else "#8f5a00"}">{name}</div><div>{why}</div>')
+        st.html(f'<div class="big" style="color:{colour if doc["status"] != "likely_rumor" else "#8a5a00"}">{name}</div><div>{why}</div>')
         if doc["status"] in ("known_rumor", "verified_true"):
             rr.arabic(claim.get("claim"), "1.1rem")
             st.markdown(f"Label: **{claim.get('label')}** · checked by **{claim.get('source')}** · [read the fact-check]({claim.get('source_url')})")

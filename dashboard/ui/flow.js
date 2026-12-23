@@ -54,7 +54,7 @@ function clickable(g, id, pick) {
 function build(svg, pick) {
   const defs = el("defs", {}, svg)
   const m = el("marker", { id: "arrow", viewBox: "0 0 8 8", refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: "auto" }, defs)
-  el("path", { d: "M0 0 L8 4 L0 8 z", fill: "#8796a3" }, m)
+  el("path", { d: "M0 0 L8 4 L0 8 z", fill: "#9b9382" }, m)
   EDGE.forEach(([d, , dash], i) => el("path", { d, id: "e" + i, class: "edge" + (dash ? " dash" : ""), "marker-end": "url(#arrow)" }, svg))
   el("g", { id: "dots" }, svg)
   for (const id in BOX) {
@@ -74,7 +74,7 @@ function build(svg, pick) {
     const g = el("g", { class: "node step" + (id === "model" ? " ml" : ""), transform: `translate(${x} ${y})` }, svg)
     clickable(g, id, pick)
     el("rect", { class: "box", width: w, height: 60, rx: 4 }, g)
-    el("text", { class: "sub", x: w / 2, y: 25, "text-anchor": "middle", style: "font-weight:600;fill:#17212b" }, g, name)
+    el("text", { class: "sub", x: w / 2, y: 25, "text-anchor": "middle", style: "font-weight:600;fill:#1f1c17" }, g, name)
     el("text", { class: "sub", x: w / 2, y: 45, "text-anchor": "middle" }, g, sub)
     if (id !== "model") el("path", { class: "edge", d: `M${x + w} ${y + 30} h14`, "marker-end": "url(#arrow)" }, svg)
   }
@@ -94,7 +94,7 @@ function dots(svg, rates) {
     old.forEach((o) => o.remove())
     const length = svg.querySelector("#e" + i).getTotalLength(), seconds = Math.max(0.8, length / 110)
     for (let k = 0; k < n; k++) {
-      const c = el("circle", { r: 4, fill: what === "rate" || what === "screen" ? "#1d5fa8" : "#c5281c", "data-e": i }, layer)
+      const c = el("circle", { r: 4, fill: what === "rate" || what === "screen" ? "#2f5d8a" : "#b2271c", "data-e": i }, layer)
       el("animateMotion", { path: d, dur: seconds + "s", begin: -(seconds * k) / n + "s", repeatCount: "indefinite" }, c)
     }
   })

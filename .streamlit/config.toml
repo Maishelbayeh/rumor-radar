@@ -1,26 +1,37 @@
-# Look of the dashboard. One font family that has both Latin and Arabic letters, so claims and numbers sit well together.
+# Look of the dashboard: a verification desk, not a template.
+#   paper        warm off-white instead of screen white, so long Arabic text is easy on the eyes
+#   ink          near-black for text and for buttons; the only strong colour is the alert red
+#   Newsreader   a newspaper serif for headlines (the findings read as a lede, not as a card title)
+#   IBM Plex Sans Arabic  body and numbers: one family that has both Arabic and Latin letters
+#   square corners, hairline borders: a tool, not a set of cards
 [client]
 toolbarMode = "minimal"        # no Deploy button
 
 [theme]
 base = "light"
 font = "'IBM Plex Sans Arabic':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap, 'Segoe UI', sans-serif"
+headingFont = "Newsreader:https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap, 'IBM Plex Sans Arabic', Georgia, serif"
 codeFont = "'IBM Plex Mono':https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap, Consolas, monospace"
-primaryColor = "#16324f"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f1f4f6"
-textColor = "#17212b"
-borderColor = "#d5dce2"
-linkColor = "#1d5fa8"
-baseRadius = "4px"
-headingFontSizes = ["30px", "22px", "17px", "15px", "14px", "13px"]
-headingFontWeights = [700, 600, 600, 600, 500, 500]
-metricValueFontSize = "1.7rem"
-metricValueFontWeight = 600
-chartCategoricalColors = ["#1d5fa8", "#d9541e", "#00916e", "#b07a00"]
-paddingTop = "1rem"
+primaryColor = "#1f1c17"
+backgroundColor = "#fbf9f5"
+secondaryBackgroundColor = "#f1ece1"
+textColor = "#1f1c17"
+borderColor = "#ddd5c5"
+linkColor = "#2f5d8a"
+baseRadius = "none"
+linkUnderline = true
+headingFontSizes = ["40px", "25px", "18px", "15px", "14px", "13px"]
+headingFontWeights = [500, 500, 600, 600, 500, 500]
+metricValueFontSize = "1.9rem"
+metricValueFontWeight = 500
+chartCategoricalColors = ["#2f5d8a", "#b8451d", "#3f6b4a", "#8a6a1f"]
+redColor = "#b2271c"
+orangeColor = "#a96f00"
+grayColor = "#6b655a"
+paddingTop = "0.6rem"
 paddingBottom = "3rem"
 
 [theme.sidebar]
-backgroundColor = "#f1f4f6"
-secondaryBackgroundColor = "#ffffff"
+backgroundColor = "#f4f0e7"
+secondaryBackgroundColor = "#fbf9f5"
+borderColor = "#ddd5c5"

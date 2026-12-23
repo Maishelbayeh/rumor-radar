@@ -1,0 +1,126 @@
+/* The desk: the pieces Streamlit has no element for — masthead, stat line, ranking, arriving tape.
+   Colours come from rr.py (INK, PAPER, PANEL, RULE, MUTED, RED, AMBER). Keep them in step. */
+
+:root {
+  --ink: #1f1c17;
+  --muted: #6b655a;
+  --rule: #ddd5c5;
+  --red: #b2271c;
+  --paper: #fbf9f5;
+}
+
+/* ---------------------------------------------------------------- masthead (sidebar) */
+.rr-masthead .name {
+  font-family: Newsreader, Georgia, serif;
+  font-size: 30px;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+.rr-masthead .dek {
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.rr-masthead hr {
+  border: none;
+  border-top: 2px solid var(--ink);
+  margin: 8px 0 6px;
+}
+.rr-masthead .line {
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.rr-masthead .line i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: var(--muted);
+}
+.rr-masthead .line i.on { background: var(--red); animation: rr-beat 2s ease-in-out infinite; }
+@keyframes rr-beat { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .rr-masthead .line i.on { animation: none; } }
+
+/* ---------------------------------------------------------------- stat line (replaces the metric cards) */
+.rr-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 34px;
+  border-top: 2px solid var(--ink);
+  border-bottom: 1px solid var(--rule);
+  padding: 10px 0 12px;
+  margin-bottom: 4px;
+}
+.rr-stats div { min-width: 90px; }
+.rr-stats b {
+  display: block;
+  font-size: 1.75rem;
+  font-weight: 500;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.rr-stats b.hot { color: var(--red); }
+.rr-stats span {
+  font-size: 0.74rem;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- ranking of spreading claims */
+.rr-rank { display: flex; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--rule); }
+.rr-rank .n {
+  flex: none;
+  width: 22px;
+  font-family: Newsreader, Georgia, serif;
+  font-size: 19px;
+  color: var(--muted);
+  text-align: right;
+}
+.rr-rank .n.hot { color: var(--red); }
+.rr-rank .body { flex: 1; min-width: 0; }
+.rr-rank .text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.65;
+}
+.rr-rank .bar { position: relative; height: 3px; background: var(--rule); margin: 8px 0 6px; }
+.rr-rank .bar i { position: absolute; inset: 0 auto 0 0; background: var(--ink); }
+.rr-rank .bar i.hot { background: var(--red); }
+.rr-rank .bar u { position: absolute; top: -4px; width: 1px; height: 11px; background: var(--ink); }
+.rr-rank .meta { font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rr-rank .meta b { font-weight: 600; color: var(--ink); }
+.rr-rank .meta .al { color: var(--red); letter-spacing: 0.06em; }
+.rr-rank .meta a { color: var(--muted); }
+
+/* ---------------------------------------------------------------- arriving tape */
+.rr-tape { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.rr-tape td {
+  padding: 7px 10px 7px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 0.85rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rr-tape td:nth-child(1) { width: 126px; font-weight: 600; }
+.rr-tape td:nth-child(2) { width: 148px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rr-tape i { display: inline-block; width: 7px; height: 7px; margin-right: 8px; }
+
+/* ---------------------------------------------------------------- shared small pieces */
+.rr-dateline {
+  font-size: 0.78rem;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: 6px;
+  margin-bottom: 14px;
+}
+.rr-lede { font-family: Newsreader, Georgia, serif; font-size: 1.1rem; line-height: 1.6; }

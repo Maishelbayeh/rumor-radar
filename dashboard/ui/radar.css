@@ -1,22 +1,23 @@
 .wrap { position: relative; font-family: var(--st-font); color: var(--st-text-color); }
 svg { width: 100%; height: auto; display: block; }
-.disc { fill: #f4f7f9; }
-.zone { fill: #c5281c; fill-opacity: .07; }
-.ring { fill: none; stroke: #c9d3db; stroke-width: 1; }
-.limit { fill: none; stroke: #c5281c; stroke-width: 1.6; }
-.axis { fill: #5c6873; font-size: 13px; }
-.axis.hot { fill: #a81f15; font-weight: 600; }
-.sweep { transform-origin: 320px 320px; animation: turn 6s linear infinite; }
+.disc { fill: #f3efe6; }
+.zone { fill: #b2271c; fill-opacity: .07; }
+.ring { fill: none; stroke: #ddd5c5; stroke-width: 1; }
+.limit { fill: none; stroke: #b2271c; stroke-width: 1.6; }
+.axis { fill: #6b655a; font-size: 13px; letter-spacing: .04em; }
+.axis.hot { fill: #8f1f16; font-weight: 600; }
+.sweep { transform-origin: 320px 320px; animation: turn 12s linear infinite; }
+.hand { stroke: #8a8378; stroke-width: 1; stroke-opacity: .55; }
 @keyframes turn { to { transform: rotate(360deg); } }
 .blip { cursor: pointer; transition: transform 1.2s ease; }
-.blip circle.dot { stroke: #fff; stroke-width: 2; transition: r 1.2s ease; }
-.blip text { fill: #fff; font-size: 14px; font-weight: 600; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.blip circle.dot { stroke: #fbf9f5; stroke-width: 2; transition: r 1.2s ease; }
+.blip text { fill: #fbf9f5; font-size: 14px; font-weight: 600; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
 .blip:focus { outline: none; }
-.blip:focus .dot, .blip:hover .dot { stroke: #17212b; }
-.pulse { fill: none; stroke: #c5281c; stroke-width: 2; animation: pulse 2s ease-out infinite; }
+.blip:focus .dot, .blip:hover .dot { stroke: #1f1c17; }
+.pulse { fill: none; stroke: #b2271c; stroke-width: 2; animation: pulse 2s ease-out infinite; }
 @keyframes pulse { from { r: 14px; opacity: .8; } to { r: 46px; opacity: 0; } }
-.tip { position: absolute; display: none; max-width: 300px; padding: 10px 12px; background: #17212b; color: #fff;
-       border-radius: 4px; font-size: 13px; line-height: 1.6; pointer-events: none; z-index: 5; }
+.tip { position: absolute; display: none; max-width: 300px; padding: 10px 12px; background: #1f1c17; color: #fbf9f5;
+       border-radius: 0; font-size: 13px; line-height: 1.6; pointer-events: none; z-index: 5; }
 .tip b { display: block; direction: ltr; }
-.empty { fill: #5c6873; font-size: 16px; text-anchor: middle; }
+.empty { fill: #6b655a; font-size: 16px; text-anchor: middle; }
 @media (prefers-reduced-motion: reduce) { .sweep, .pulse { animation: none; } }

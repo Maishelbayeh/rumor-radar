@@ -4,7 +4,7 @@ import streamlit as st
 
 import rr
 
-INK, RED, GRAY = "#3c5a78", "#c5281c", "#b4bec7"
+INK, RED, GRAY = rr.BLUE, rr.RED, "#c9c2b4"
 lsh, cost, curve, hll, bloom = (rr.csv(n) for n in ["lsh_vs_exact.csv", "lsh_cost.csv", "lsh_scurve.csv", "hll_vs_exact.csv", "bloom_vs_exact.csv"])
 if any(x is None for x in (lsh, cost, curve, hll, bloom)):
     st.info("Run `bash spark/submit.sh rumorradar.EvaluateSketches` first.")

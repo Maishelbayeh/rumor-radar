@@ -43,13 +43,9 @@ function build(svg) {
   el("circle", { cx: C, cy: C, r: R, class: "disc" }, svg)
   el("circle", { cx: C, cy: C, r: LIMIT, class: "zone" }, svg)
   for (const x of [0, 0.5]) el("circle", { cx: C, cy: C, r: radiusOf(x, 1), class: "ring" }, svg)
-  // the sweep: a wedge made of thin slices that fade out
+  // the sweep: one hairline hand, like an instrument needle (a filled wedge banded on screen)
   const g = el("g", { class: "sweep" }, svg)
-  for (let i = 0; i < 40; i++) {
-    const a = (-i * Math.PI) / 180, b = (-(i + 1.2) * Math.PI) / 180
-    el("path", { d: `M${C} ${C} L${C + R * Math.cos(a)} ${C + R * Math.sin(a)} A${R} ${R} 0 0 0 ${C + R * Math.cos(b)} ${C + R * Math.sin(b)} Z`,
-                 fill: "#16324f", "fill-opacity": 0.16 * (1 - i / 40) }, g)
-  }
+  el("line", { x1: C, y1: C, x2: C + R, y2: C, class: "hand" }, g)
   el("circle", { cx: C, cy: C, r: LIMIT, class: "limit" }, svg)
   el("text", { x: C, y: C - LIMIT - 8, "text-anchor": "middle", class: "axis hot", id: "limitLabel" }, svg)
   el("text", { x: C, y: C - (R + LIMIT) / 2 - 6, "text-anchor": "middle", class: "axis", id: "halfLabel" }, svg)
@@ -86,7 +82,7 @@ export default function (component) {
     g.querySelector(".pulse").style.display = hot ? "" : "none"
     const dot = g.querySelector(".dot")
     dot.setAttribute("r", Math.min(26, 12 + Math.sqrt(b.posts) * 0.6))
-    dot.setAttribute("fill", hot ? "#c5281c" : "#3c5a78")
+    dot.setAttribute("fill", hot ? "#b2271c" : "#2f5d8a")
     g.querySelector("text").textContent = b.rank
     const show = () => {
       tip.textContent = ""

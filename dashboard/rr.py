@@ -17,6 +17,17 @@ import streamlit as st
 from confluent_kafka import Consumer, Producer, TopicPartition
 from pymongo import MongoClient
 
+# ---- the desk palette. Pages and the two drawings all read these, so there is one place to change a colour.
+INK = "#1f1c17"        # text, and the only "button" colour
+PAPER = "#fbf9f5"      # page
+PANEL = "#f1ece1"      # sidebar, fills
+RULE = "#ddd5c5"       # hairlines
+MUTED = "#6b655a"      # captions, secondary numbers
+RED = "#b2271c"        # alert, known rumor
+AMBER = "#a96f00"      # needs review
+BLUE = "#2f5d8a"       # links, neutral series
+GREEN = "#3f6b4a"      # verified true
+
 MONGO_URI = os.environ.get("RR_MONGO", "mongodb://localhost:27018")
 KAFKA = os.environ.get("RR_KAFKA", "localhost:9092")
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -25,11 +36,11 @@ RESULTS = os.path.join(REPO, "evaluation", "results")
 
 # status -> (name on screen, colour, what it means). The colour of a status is the same on every page.
 STATUS = {
-    "known_rumor": ("Known rumor", "#c5281c", "Repeats a claim that fact-checkers already debunked."),
-    "likely_rumor": ("Needs review", "#d98a00", "No known claim matches, but the model says it reads like a rumor."),
-    "duplicate": ("Repost", "#2f74c0", "Same account, same text again. Skipped by the Bloom filter."),
-    "verified_true": ("Verified true", "#1f8a5b", "Repeats a claim that fact-checkers checked and confirmed."),
-    "unknown": ("No signal", "#8b96a1", "No match, and a low rumor probability."),
+    "known_rumor": ("Known rumor", RED, "Repeats a claim that fact-checkers already debunked."),
+    "likely_rumor": ("Needs review", AMBER, "No known claim matches, but the model says it reads like a rumor."),
+    "duplicate": ("Repost", BLUE, "Same account, same text again. Skipped by the Bloom filter."),
+    "verified_true": ("Verified true", GREEN, "Repeats a claim that fact-checkers checked and confirmed."),
+    "unknown": ("No signal", "#8d8679", "No match, and a low rumor probability."),
 }
 
 
@@ -207,6 +218,17 @@ def csv(name):
 
 
 # ------------------------------------------------------------------------------------------------- small HTML pieces
+@st.cache_resource
+def _desk_css():
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "desk.css"), encoding="utf-8") as f:
+        return f"<style>{f.read()}</style>"
+
+
+def desk_css():
+    """The shared stylesheet of the desk: masthead, stat line, ranking, tape. Loaded once per page run."""
+    st.html(_desk_css())
+
+
 def esc(text):
     return html.escape(str(text or ""))
 
